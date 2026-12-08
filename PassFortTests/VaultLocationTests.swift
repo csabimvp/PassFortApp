@@ -7,6 +7,9 @@ import Testing
 struct VaultLocationTests {
 
   private final class MemoryStore: VaultLocationStore, @unchecked Sendable {
+    var standardName: String?
+    func loadStandardName() -> String? { standardName }
+    func save(standardName: String?) { self.standardName = standardName }
     private let lock = NSLock()
     private var record: VaultLocationRecord?
     private(set) var saves = 0
@@ -17,6 +20,12 @@ struct VaultLocationTests {
         saves += 1
       }
     }
+    private var known: KnownVault?
+    func loadKnownVault() -> KnownVault? { lock.withLock { known } }
+    func save(knownVault: KnownVault?) { lock.withLock { known = knownVault } }
+    private var recents: [RecentVault] = []
+    func loadRecents() -> [RecentVault] { lock.withLock { recents } }
+    func save(recents: [RecentVault]) { lock.withLock { self.recents = recents } }
   }
 
   private func makeFolder() throws -> URL {

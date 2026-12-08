@@ -156,7 +156,7 @@ final class RestoreModel {
         candidate.staged, toDatabasePath: databasePath,
         allowDifferentVault: candidate.isDifferentVault)
       hooks.reload()
-      step = .restored(previousVault: aside?.lastPathComponent)
+      step = .restored(previousVault: aside.map { VaultMover.keptName($0) })
     } catch {
       hooks.reload()  // the disk may or may not have changed; show what is really there
       step = .failed((error as? AppError)?.message ?? AppError.io(error.localizedDescription).message)

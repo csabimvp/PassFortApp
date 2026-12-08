@@ -1,15 +1,17 @@
 import PassFortVault
 import SwiftUI
 
-/// Shows a freshly minted recovery key **once**, in the main window: first run and Start a New
-/// Vault. The vault is already open (`AppModel.stagedRepo`); "I've written it down" is the gate
+/// Shows a freshly minted recovery key **once**, in the main window: first run, Start a New Vault,
+/// and after a password reset. The vault is already open (`AppModel.stagedRepo`); "I've written it down" is the gate
 /// that releases it.
 struct RecoveryKeyView: View {
   @Environment(AppModel.self) private var model
   let key: RecoveryKey
 
   var body: some View {
-    RecoveryKeyPanel(key: key, title: "Recovery key") {
+    RecoveryKeyPanel(
+      key: key, title: "Recovery key", replacesPrevious: model.recoveryKeyReplacesPrevious
+    ) {
       Task { await model.confirmRecoveryKeyShown() }
     }
     .padding(32)

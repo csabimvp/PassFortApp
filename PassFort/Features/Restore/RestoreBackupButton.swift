@@ -2,7 +2,7 @@ import AppKit
 import PassFortVault
 import SwiftUI
 
-/// "Restore from Backup…" as a link -- on the Unlock screen and the Create screen (a new Mac with
+/// "Restore from Backup…" as a link -- on the Unlock screen after a failure, and the Create screen (a new Mac with
 /// no vault yet). It only asks: the picker and the alerts are `RestoreBackupFlow`, on the vault
 /// window's root, which File ▸ Restore from Backup… opens too. Callers style it
 /// (`.buttonStyle(.link)` etc.).
@@ -30,12 +30,15 @@ struct RestoreBackupFlow: ViewModifier {
   /// Not while a vault is being created or unlocked (the files are in use), nor while the vault's
   /// location is unusable or waiting for a relaunch.
   static func isAllowed(_ model: AppModel, _ location: VaultLocationModel?) -> Bool {
-    model.state.allowsFileMoves && location?.isUsable != false && location?.needsRelaunch != true
+    model.state.allowsFileMoves && location?.isUsable != false
   }
 
   func body(content: Content) -> some View {
     content
-      .onAppear { if let location { restore.databasePath = location.databasePath } }
+      // Followed, not read once: the vault moves into its package while this window is up.
+      .onChange(of: location?.databasePath, initial: true) { _, path in
+        if let path { restore.databasePath = path }
+      }
       .onChange(of: model.showingRestore) {
         guard model.showingRestore else { return }
         model.showingRestore = false
@@ -80,7 +83,7 @@ struct RestoreBackupFlow: ViewModifier {
   private var hooks: RestoreModel.Hooks {
     RestoreModel.Hooks(
       begin: {
-        if backup?.isRunning == true { return "A backup is running. Try again in a moment." }
+        if backup?.isReadingVault == true { return "A backup is running. Try again in a moment." }
         backup?.setPaused(true)  // no lock-time backup may read the files mid-swap
         return nil
       },

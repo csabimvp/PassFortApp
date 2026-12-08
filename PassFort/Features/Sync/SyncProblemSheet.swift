@@ -64,7 +64,7 @@ struct SyncProblemSheet: View {
       "The server copy may have been deleted from another device. Turn sync off here, or on "
         + "again to upload this Mac's vault."
     case .noPins, .insecureEndpoint:
-      "Check the server address in Settings ▸ Sync."
+      "Check the server address in Settings ▸ Backup & Sync."
     default:
       nil
     }

@@ -14,6 +14,9 @@ enum AppError: Error, Equatable {
   /// backup or a rolled-back file. The versions drive the Unlock screen's
   /// "this was a backup I restored" prompt (Phase 3).
   case rolledBack(fileVersion: UInt64, lastSeen: UInt64)
+  /// The recovery key didn't open the vault, or the vault has none. The value is the full sentence
+  /// to show.
+  case recoveryRefused(String)
   /// A folder can't hold the live vault (network drive, synced folder, not writable...). The value
   /// is the full sentence to show.
   case locationNotAllowed(String)
@@ -27,9 +30,6 @@ enum AppError: Error, Equatable {
   /// Another vault picked to import from can't be used (`VaultImport.Failure`, or a recovery key
   /// for a vault without one). The value is the full sentence to show.
   case importRefused(String)
-  /// A vault picked to load can't be used (not a vault, or a copy of the open one). The value is
-  /// the full sentence to show.
-  case loadRefused(String)
   /// Something else is using the vault's files right now (a backup mid-run). The value is the full
   /// sentence to show.
   case notNow(String)
@@ -45,6 +45,15 @@ enum AppError: Error, Equatable {
     return false
   }
 
+  /// Whether the vault's file is what failed, so a backup may be the way out. A damaged header
+  /// reads as a wrong password (§13.1) and isn't counted.
+  var suggestsRestore: Bool {
+    switch self {
+    case .notAVault, .tampered, .io: true
+    default: false
+    }
+  }
+
   /// A plain sentence for a banner. `UnlockView`'s `.rolledBack` branch builds its
   /// own richer layout; everything else can use this.
   var message: String {
@@ -57,15 +66,17 @@ enum AppError: Error, Equatable {
       return "This vault was modified outside PassFort and isn't safe to open."
     case .rolledBack(let fileVersion, let lastSeen):
       return "This vault is v\(fileVersion); this Mac last saw v\(lastSeen). It looks rolled back."
-    case .locationNotAllowed(let reason), .importRefused(let reason), .loadRefused(let reason),
-      .notNow(let reason), .sync(let reason):
+    case .locationNotAllowed(let reason), .importRefused(let reason),
+      .recoveryRefused(let reason), .notNow(let reason), .sync(let reason):
       return reason
     case .notABackup:
       return "That file isn't a PassFort vault backup."
     case .backupNotConfigured:
       return "Choose a backup folder first."
     case .backupDestinationUnavailable(let folder):
-      return "The backup folder “\(folder)” isn't available. Is the NAS connected?"
+      return
+        "The backup folder “\(folder)” isn't available. Is the NAS connected? If it has moved, "
+        + "choose it again in Settings ▸ Backup & Sync."
     case .io(let detail):
       return "Something went wrong: \(detail)"
     }

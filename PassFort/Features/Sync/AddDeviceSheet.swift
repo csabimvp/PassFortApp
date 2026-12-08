@@ -11,13 +11,9 @@ struct AddDeviceSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text("Add a device").font(.title3).bold()
-      Text(
-        "On the other Mac, choose Join a Synced Vault (on its first screen, or File ▸ Join "
-          + "Synced Vault…) and paste the invite link, or type the server and vault ID. It will ask "
-          + "for this vault's master password; nothing here is secret without it.")
+      Text("Add Device").font(.title3).bold()
+      Text("On the other device: Join Synced Vault.")
         .font(.caption).foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
 
       HStack(alignment: .top, spacing: 18) {
         if let image = QRCodeImage.make(invite.url.absoluteString) {

@@ -291,31 +291,6 @@ public struct ImportPlan: Sendable {
   public var warnings: [String] = []
   /// Unmapped columns that held a value, and in how many rows.
   public var ignoredColumns: [String: Int] = [:]
-
-  /// Indices into `accounts` that look like an account already in the vault: the same title or
-  /// host, with the same username (or email). Compared case-insensitively.
-  public func duplicates(of existing: [AccountSummary]) -> Set<Int> {
-    func key(_ name: String?, _ user: String?) -> String? {
-      guard let name, !name.isEmpty else { return nil }
-      return name.lowercased() + "\u{0}" + (user ?? "").lowercased()
-    }
-    var known = Set<String>()
-    for summary in existing where !summary.isDeleted {
-      for name in [summary.title, summary.host] {
-        if let k = key(name, summary.username) { known.insert(k) }
-      }
-    }
-    var found = Set<Int>()
-    for (index, imported) in accounts.enumerated() {
-      let payload = imported.payload
-      let user = payload.username ?? payload.email
-      let names = [payload.title, payload.urls.first?.host()]
-      if names.contains(where: { key($0, user).map(known.contains) ?? false }) {
-        found.insert(index)
-      }
-    }
-    return found
-  }
 }
 
 /// One account to import, with the line it came from (for messages).

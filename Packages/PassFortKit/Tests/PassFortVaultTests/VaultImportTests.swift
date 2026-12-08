@@ -87,6 +87,22 @@ import Testing
     #expect(stored.revisionHistory.map(\.changed) == [["imported"]])
   }
 
+  /// Regression: the picker hands over the package, not the database inside it.
+  @Test func aPackageOrItsFolderIsReadAsTheVaultInIt() async throws {
+    let scratch = try makeScratch()
+    defer { scratch.remove() }
+    let package = scratch.dir.appending(path: "folder/Dev.pfvault")
+    _ = try await makeSource(at: VaultPackage.databasePath(in: package))
+    let target = try await makeTarget(scratch)
+
+    for picked in [package, package.deletingLastPathComponent()] {
+      let plan = try await VaultImport.plan(
+        fromVaultAt: picked.path(percentEncoded: false),
+        unlockingWith: .password(sourcePassword), into: target)
+      #expect(plan.accounts.count == 3)
+    }
+  }
+
   @Test func leavesTheSourceFileAndItsMarkUntouched() async throws {
     let scratch = try makeScratch()
     defer { scratch.remove() }
@@ -135,6 +151,26 @@ import Testing
   }
 
   // MARK: - Credentials
+
+  @Test func matchesAreToldApartAsIdenticalOrSimilar() async throws {
+    let scratch = try makeScratch()
+    defer { scratch.remove() }
+    let sourcePath = scratch.path("dev.sqlite")
+    _ = try await makeSource(at: sourcePath)
+    let target = try await makeTarget(scratch)
+    let plan = try await VaultImport.plan(
+      fromVaultAt: sourcePath, unlockingWith: .password(sourcePassword), into: target)
+    var forum = plan.accounts[1].payload
+    forum.password = "changed since"
+    var bank = plan.accounts[0].payload
+    bank.tags = ["money"]  // not a login detail
+    _ = try await target.importAccounts([bank, forum])
+
+    #expect(try await plan.matches(in: target) == [0: .identical, 1: .similar])
+
+    _ = try await target.importAccounts([plan.accounts[2].payload])
+    #expect(try await plan.matches(in: target)[2] == .identical)  // its one-time code included
+  }
 
   @Test func aWrongSourcePasswordIsAuthFailed() async throws {
     let scratch = try makeScratch()

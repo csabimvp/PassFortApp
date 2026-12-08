@@ -80,29 +80,30 @@ nonisolated enum VaultMover {
       undoInstall(at: target.databasePath, restoring: aside)
       throw AppError.io(error.localizedDescription)
     }
-    return Copied(info: info, replacedAside: aside?.lastPathComponent)
+    return Copied(info: info, replacedAside: aside.map { keptName($0) })
   }
 
-  /// Set the old vault's files aside as `vault.sqlite.pre-move-<time>` (+ `-wal`/`-shm`), kept and
-  /// never deleted. Best effort and called only after the pointer switched: if it fails, the old
-  /// files merely stay where they were, unused.
+  /// Keep the old vault aside once the pointer has switched (`setAside`, "pre-move"). Best effort:
+  /// if it fails, the old files merely stay where they were, unused.
   ///
-  /// - Returns: the name the main file was kept under, or `nil` if there was nothing to move.
+  /// - Returns: the name it was kept under, or `nil` if there was nothing to move.
   static func retire(_ source: Endpoint, now: Date = .now) -> String? {
-    let fm = FileManager.default
-    let aside = source.databasePath + ".pre-move-\(stamp(now))"
-    var kept: String?
-    for suffix in ["", "-wal", "-shm"] {
-      let from = source.databasePath + suffix
-      guard fm.fileExists(atPath: from) else { continue }
-      guard (try? fm.moveItem(atPath: from, toPath: aside + suffix)) != nil else { continue }
-      if suffix.isEmpty { kept = (aside as NSString).lastPathComponent }
+    guard let kept = try? setAside(source.databasePath, label: "pre-move", now: now) else {
+      return nil
     }
-    return kept
+    return keptName(kept)
   }
 
-  /// Set the vault's files aside as `<db>.<label>-<time>` (+ `-wal`/`-shm`) -- all of them or none.
-  /// Unlike `retire`, a failure here must stop the caller: a vault created beside a stale `-wal`
+  /// What to call a set-aside copy: its package, or its file.
+  static func keptName(_ kept: URL) -> String {
+    VaultPackage.package(ofDatabase: kept.path(percentEncoded: false))?.lastPathComponent
+      ?? kept.lastPathComponent
+  }
+
+  /// Set the vault's files aside -- all of them or none. A package's go into a package of their
+  /// own beside it, `<Name> (before … <time>).pfvault`, so the old vault stays visible and can be
+  /// opened. A bare file's (or a package PassFort may not put a sibling next to) are renamed to
+  /// `<db>.<label>-<time>`. A failure must stop the caller: a vault created beside a stale `-wal`
   /// would have SQLite replay the old vault's log into it.
   ///
   /// - Returns: where the main file was kept.
@@ -111,7 +112,12 @@ nonisolated enum VaultMover {
   static func setAside(_ databasePath: String, label: String, now: Date = .now) throws -> URL {
     let fm = FileManager.default
     guard fm.fileExists(atPath: databasePath) else { throw AppError.notAVault }
-    let aside = databasePath + ".\(label)-\(stamp(now))"
+    let sibling = VaultPackage.package(ofDatabase: databasePath).flatMap {
+      VaultPackage.makeSetAside(
+        of: $0, reason: label.replacingOccurrences(of: "pre-", with: ""), now: now)
+    }
+    let aside = sibling.map(VaultPackage.databasePath(in:))
+      ?? databasePath + ".\(label)-\(stamp(now))"
     var moved: [String] = []
     do {
       for suffix in ["", "-wal", "-shm"] where fm.fileExists(atPath: databasePath + suffix) {
@@ -122,6 +128,7 @@ nonisolated enum VaultMover {
       for suffix in moved {
         try? fm.moveItem(atPath: aside + suffix, toPath: databasePath + suffix)
       }
+      if let sibling { try? fm.removeItem(at: sibling) }
       throw error
     }
     return URL(fileURLWithPath: aside)
@@ -137,6 +144,12 @@ nonisolated enum VaultMover {
     for suffix in ["", "-wal", "-shm"] {
       let from = aside.path(percentEncoded: false) + suffix
       if fm.fileExists(atPath: from) { try? fm.moveItem(atPath: from, toPath: databasePath + suffix) }
+    }
+    // The set-aside package is empty again.
+    if let package = VaultPackage.package(ofDatabase: aside.path(percentEncoded: false)),
+      package != VaultPackage.package(ofDatabase: databasePath)
+    {
+      try? fm.removeItem(at: package)
     }
   }
 

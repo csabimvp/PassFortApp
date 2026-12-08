@@ -1,23 +1,16 @@
 import SwiftUI
 
 /// The File menu's vault items: New Account… ⌘N in place of SwiftUI's New Window (one vault, one
-/// window -- and ⌘N was claimed twice), the operations that put another vault in this one's place,
-/// Restore from Backup, and Lock. They used to sit in Settings; as commands they read like a document app's
-/// New / Open, and Lock's ⌘L shows in a menu. Each sheet opens on the vault window, brought forward
-/// first so it doesn't open behind Settings.
+/// window -- and ⌘N was claimed twice), making, opening and renaming vaults, Restore from Backup,
+/// and Lock. Each sheet opens on the vault window, brought forward first so it doesn't open behind
+/// Settings.
 struct VaultFileCommands: Commands {
-  let model: AppModel
-  let location: VaultLocationModel
+  let workspace: Workspace
 
   @Environment(\.openWindow) private var openWindow
 
-  /// The swaps need the vault open, and the files free to move. Settings ▸ Vault's New Vault…
-  /// asks the same.
-  static func canReplace(_ model: AppModel, _ location: VaultLocationModel) -> Bool {
-    model.state == .unlocked && !location.isBusy && !location.needsRelaunch
-  }
-
-  private var canReplace: Bool { Self.canReplace(model, location) }
+  private var model: AppModel { workspace.model }
+  private var location: VaultLocationModel { workspace.location }
 
   var body: some Commands {
     CommandGroup(replacing: .newItem) {
@@ -31,11 +24,34 @@ struct VaultFileCommands: Commands {
     CommandGroup(after: .newItem) {
       Divider()
       Button("New Vault…") { show(.newVault) }
-        .disabled(!canReplace)
-      Button("Open Vault…") { show(.openVault) }
-        .disabled(!canReplace)
+        .disabled(!workspace.canSwitch)
+      Button("Open Vault…") {
+        MainWindow.bringForward(openWindow)
+        workspace.chooseAndOpen()
+      }
+      .keyboardShortcut("o", modifiers: .command)
+      .disabled(!workspace.canSwitch)
+      Menu("Open Recent") {
+        ForEach(workspace.otherRecents, id: \.databasePath) { recent in
+          Button(workspace.menuTitle(of: recent)) {
+            MainWindow.bringForward(openWindow)
+            Task { await workspace.open(recent) }
+          }
+        }
+        Divider()
+        Button("Clear Menu") { location.forgetRecents() }
+          .disabled(workspace.otherRecents.isEmpty)
+      }
+      .disabled(!workspace.canSwitch)
+      Button("Rename Vault…") {
+        MainWindow.bringForward(openWindow)
+        workspace.startRename()
+      }
+      .disabled(!workspace.canRename)
+      Button("Show Vault in Finder") { workspace.showVaultInFinder() }
+      .disabled(model.state == .needsVault || !location.isUsable)
       Button("Join Synced Vault…") { show(.joinVault) }
-        .disabled(!canReplace || !model.syncAvailable)
+        .disabled(!workspace.canSwitch || !model.syncAvailable)
       Divider()
       Button("Restore from Backup…") {
         MainWindow.bringForward(openWindow)
@@ -50,13 +66,6 @@ struct VaultFileCommands: Commands {
   }
 
   private func show(_ sheet: AppModel.VaultSheet) {
-    Self.show(sheet, model, openWindow)
-  }
-
-  /// Open one of the sheets on the vault window, brought forward first -- from the menu, or from
-  /// Settings. Never on the Settings window: a new vault's recovery key appears in the vault
-  /// window, which must not be left behind Settings.
-  static func show(_ sheet: AppModel.VaultSheet, _ model: AppModel, _ openWindow: OpenWindowAction) {
     MainWindow.bringForward(openWindow)
     model.vaultSheet = sheet
   }

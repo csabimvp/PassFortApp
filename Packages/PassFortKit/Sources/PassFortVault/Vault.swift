@@ -69,6 +69,9 @@ public enum Vault {
   /// immediately re-wrap to `newPassword`. **The recovery slot is consumed** -- the
   /// resulting header is password-only, so the caller should rotate in a fresh
   /// recovery key afterwards (`VaultRepository.rotateRecoveryKey`).
+  ///
+  /// The manifest and anti-rollback checks run before the header is written, so a vault that
+  /// is refused keeps its password and its recovery key.
   public static func recover(
     databasePath: String, recoveryKey: RecoveryKey, newPassword: Data, deviceID: UUID,
     highWater: HighWaterMark? = nil
@@ -80,11 +83,11 @@ public enum Vault {
     }
     let session = try VaultSession.openWithRecovery(
       header: oldHeader, recoveryKey: recoveryKey.raw)
-    let newHeader = try await session.rewrap(newPassword: newPassword)
-    try await database.dbQueue.write { db in try VaultMeta.writeLocalHeader(db, newHeader) }
-    return try await VaultRepository.open(
-      database: database, session: session, deviceID: deviceID,
+    let repository = try await VaultRepository.open(
+      database: database, session: session, header: oldHeader, deviceID: deviceID,
       highWater: highWater ?? HighWaterMark(sidecarFor: databasePath))
+    try await repository.resetPassword(to: newPassword)
+    return repository
   }
 
   /// Open an existing vault: migrate storage, read the stored header, unlock the
@@ -117,8 +120,8 @@ public enum Vault {
 
     let session = try VaultSession.open(header: header, password: password)
     return try await VaultRepository.open(
-      database: database, session: session, deviceID: deviceID, highWater: highWater,
-      faultHook: faultHook)
+      database: database, session: session, header: header, deviceID: deviceID,
+      highWater: highWater, faultHook: faultHook)
   }
 
   /// Unlock through `pending` and make it the header, or `nil` to fall back to the stored one: a
@@ -137,7 +140,8 @@ public enum Vault {
     let repository: VaultRepository
     do {
       repository = try await VaultRepository.open(
-        database: database, session: session, deviceID: deviceID, highWater: highWater,
+        database: database, session: session, header: pending.header, deviceID: deviceID,
+        highWater: highWater,
         faultHook: faultHook)
     } catch VaultManifest.Failure.macMismatch {
       return nil

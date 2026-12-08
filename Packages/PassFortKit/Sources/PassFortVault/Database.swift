@@ -12,6 +12,9 @@ public struct VaultDatabase: Sendable {
     try Self.prepareDirectory(for: path)
 
     var config = Configuration()
+    // The app and the CLI may hold the same file: wait for the other's commit instead of failing
+    // at once. A write that lost the race is still refused by `VaultRepository` (`staleWrite`).
+    config.busyMode = .timeout(5)
     config.prepareDatabase { db in
       // WAL: a crash mid-write leaves the main file intact; readers never block
       // a writer. FULL: fsync at every commit, so a returned write survives a
@@ -64,30 +67,38 @@ extension VaultDatabase {
     // `createDirectory` rejects). Only create-and-lock-down a parent we were
     // actually given; never chmod an existing directory like the CWD or $HOME.
     let parent = (path as NSString).deletingLastPathComponent
-    let dir = parent.isEmpty ? FileManager.default.currentDirectoryPath : parent
-    if !parent.isEmpty, !FileManager.default.fileExists(atPath: parent) {
-      try FileManager.default.createDirectory(
-        atPath: parent, withIntermediateDirectories: true,
-        attributes: [.posixPermissions: 0o700])
-    }
-
-    // Keep the vault out of Spotlight (§8.2).
-    let marker = (dir as NSString).appendingPathComponent(".metadata_never_index")
-    if !FileManager.default.fileExists(atPath: marker) {
-      FileManager.default.createFile(atPath: marker, contents: nil)
-    }
+    guard !parent.isEmpty, !FileManager.default.fileExists(atPath: parent) else { return }
+    try FileManager.default.createDirectory(
+      atPath: parent, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    if let package = VaultPackage.package(ofDatabase: path) { VaultPackage.markAsPackage(package) }
   }
 
-  /// Does an initialised vault (a §5.3 header row) already exist at `path`? Opens
-  /// the file **read-only** and runs one query — it never creates the schema, so
-  /// a non-vault file at this path is left untouched. Backs the M3 first-run
-  /// check (`Vault.exists`).
+  /// Does an initialised vault (a §5.3 header row) already exist at `path`? Runs
+  /// one query — it never creates the schema, so a non-vault file at this path is
+  /// left untouched. Backs the M3 first-run check (`Vault.exists`).
   public static func vaultExists(atPath path: String) -> Bool {
-    guard FileManager.default.fileExists(atPath: path) else { return false }
-    var config = Configuration()
-    config.readonly = true
-    guard let queue = try? DatabaseQueue(path: path, configuration: config) else { return false }
+    guard let queue = openForInspection(atPath: path) else { return false }
     return (try? queue.read { db in try VaultMeta.read(db, .header) != nil }) ?? false
+  }
+
+  /// A connection for looking at an existing file without migrating it: read-only when SQLite
+  /// allows it. A WAL-mode database with no `-shm` beside it -- a vault file copied or moved on
+  /// its own, or closed by a build of SQLite that removes the log -- can't be opened read-only,
+  /// so that one case opens read-write. `nil` if there is no readable database at `path`; a
+  /// missing file is never created.
+  static func openForInspection(atPath path: String) -> DatabaseQueue? {
+    guard FileManager.default.fileExists(atPath: path) else { return nil }
+    for readonly in [true, false] {
+      var config = Configuration()
+      config.readonly = readonly
+      config.busyMode = .timeout(5)
+      guard let queue = try? DatabaseQueue(path: path, configuration: config),
+        (try? queue.read { db in try Int.fetchOne(db, sql: "PRAGMA schema_version") }) != nil
+      else { continue }
+      return queue
+    }
+    return nil
   }
 
   private static func restrictPermissions(path: String) throws {

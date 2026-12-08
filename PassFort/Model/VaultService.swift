@@ -41,6 +41,11 @@ nonisolated struct VaultService {
     self.deviceID = deviceID
   }
 
+  /// The same service for the vault somewhere else.
+  func moved(to databasePath: String, highWaterURL: URL?) -> VaultService {
+    VaultService(databasePath: databasePath, highWaterURL: highWaterURL, deviceID: deviceID)
+  }
+
   private var highWater: HighWaterMark? { highWaterURL.map(HighWaterMark.init(url:)) }
 
   /// The mark this vault actually uses: the explicit one, or the sidecar beside the vault.
@@ -48,6 +53,14 @@ nonisolated struct VaultService {
 
   /// Cheap, side-effect-free (§2.3): is there an initialised vault at the path?
   func exists() -> Bool { Vault.exists(databasePath: databasePath) }
+
+  /// Is anything at the path at all? A file that is there but unreadable is `unlock`'s to report.
+  func hasFile() -> Bool { FileManager.default.fileExists(atPath: databasePath) }
+
+  /// Which file is at the path: it changes when the vault is replaced rather than written.
+  func fileNumber() -> Int? {
+    (try? FileManager.default.attributesOfItem(atPath: databasePath))?[.systemFileNumber] as? Int
+  }
 
   /// Measure Argon2id on this machine. Blocks ~500 ms — call inside
   /// `Task.detached` so the UI keeps animating.
@@ -86,6 +99,22 @@ nonisolated struct VaultService {
     }
   }
 
+  /// Open with the recovery key and re-wrap to `newPassword` (§5.6). The key is spent: the caller
+  /// rotates in a fresh one.
+  func recover(key: RecoveryKey, newPassword: Data) async throws -> VaultRepository {
+    do {
+      return try await Vault.recover(
+        databasePath: databasePath, recoveryKey: key, newPassword: newPassword, deviceID: deviceID,
+        highWater: highWater)
+    } catch PassFortError.authFailed {
+      throw AppError.recoveryRefused("That recovery key doesn't open this vault.")
+    } catch PassFortError.notFound {
+      throw AppError.recoveryRefused("This vault has no recovery key.")
+    } catch {
+      throw Self.map(error)
+    }
+  }
+
   /// Build this path's vault from a synced one (`Vault.join`): the server's header, unlocked with
   /// `password`, and sync configured. The first sync run downloads the records.
   func join(
@@ -101,104 +130,6 @@ nonisolated struct VaultService {
   /// the sync cursor so the next sync is a full resync (`m5-sync.md` A.10).
   func acceptRestoredBackup() async throws {
     try await Vault.acceptRestoredBackup(databasePath: databasePath, highWater: highWaterMark)
-  }
-
-  // MARK: - Replacing the vault
-
-  /// The old vault's files, set aside to make room for another vault, and the mark they had.
-  struct SetAside: Sendable, Equatable {
-    /// Where the old vault's main file was kept.
-    let kept: URL
-    let mark: UInt64
-  }
-
-  /// Check `password` against the open vault's `header` with a second Argon2id pass -- the session
-  /// can't check a password itself. Blocks ~500 ms -- call inside `Task.detached`.
-  func verifyPassword(_ password: Data, header: Data) throws {
-    do {
-      _ = try VaultSession.open(header: header, password: password)
-    } catch {
-      throw Self.map(error)
-    }
-  }
-
-  /// Move the vault's files aside as `vault.sqlite.<label>-<time>` (`pre-new`, `pre-load`), kept
-  /// and never deleted, so another vault can take this path. The vault must be closed first.
-  func setAside(label: String, now: Date = .now) throws -> SetAside {
-    let mark = try highWaterMark.read()
-    return SetAside(
-      kept: try VaultMover.setAside(databasePath, label: label, now: now), mark: mark)
-  }
-
-  /// Undo `setAside`: remove whatever a failed create or install left at the path, return the old
-  /// files, and restore their anti-rollback mark (a create resets it to 0 before it can fail).
-  func putBack(_ aside: SetAside) {
-    VaultMover.undoInstall(at: databasePath, restoring: aside.kept)
-    try? highWaterMark.write(aside.mark)
-  }
-
-  /// Copy the vault file at `source` into a private scratch folder, with its `-wal` when there is
-  /// one and it can be read, so a vault that wasn't closed cleanly loses nothing. Unlike a backup,
-  /// a live vault is in WAL mode, and a lone copy of one can't be opened read-only (SQLite would
-  /// have to create its `-shm`), so the copy is not inspected here: `checkVault` opens it.
-  ///
-  /// - Returns: the copy, `vault.sqlite` in the scratch folder.
-  /// - Throws: `AppError.loadRefused` if the file isn't an SQLite database at all.
-  func stageVault(from source: URL) throws -> URL {
-    let fm = FileManager.default
-    let path = source.path(percentEncoded: false)
-    let magic = FileHandle(forReadingAtPath: path).flatMap { try? $0.read(upToCount: 16) }
-    guard magic == Data("SQLite format 3\0".utf8) else {
-      throw AppError.loadRefused("That file isn't a PassFort vault.")
-    }
-    let scratch = fm.temporaryDirectory
-      .appending(path: "passfort-load-\(UUID().uuidString)", directoryHint: .isDirectory)
-    try fm.createDirectory(
-      at: scratch, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    let staged = scratch.appending(path: "vault.sqlite")
-    do {
-      try fm.copyItem(atPath: path, toPath: staged.path(percentEncoded: false))
-    } catch {
-      try? fm.removeItem(at: scratch)
-      throw AppError.io(error.localizedDescription)
-    }
-    // Best effort: outside its own storage the sandbox grants the chosen file, not its siblings.
-    try? fm.copyItem(atPath: path + "-wal", toPath: staged.path(percentEncoded: false) + "-wal")
-    return staged
-  }
-
-  /// Remove a copy made by `stageVault`, and its scratch folder.
-  func discardStaged(_ staged: URL) {
-    try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
-  }
-
-  /// Unlock a copy made by `stageVault`: it is a vault, the password is right, the manifest
-  /// verifies, and the schema is one this version reads -- before anything is swapped. An older
-  /// schema is migrated in the copy. The copy is closed again on return, its log folded into the
-  /// main file. It runs against a throwaway mark beside the copy, so this vault's mark is not
-  /// touched.
-  func checkVault(at staged: URL, password: Data) async throws {
-    let scratchMark = HighWaterMark(url: staged.appendingPathExtension("hw"))
-    do {
-      _ = try await Vault.unlock(
-        databasePath: staged.path(percentEncoded: false), password: password,
-        deviceID: deviceID, highWater: scratchMark)
-    } catch {
-      throw Self.map(error)
-    }
-  }
-
-  /// Put a checked, closed vault file at this path (which `setAside` emptied) and start the
-  /// anti-rollback mark at its version. Not the old vault's mark: it belongs to a different vault,
-  /// and keeping it would report the loaded one as rolled back.
-  func install(_ staged: URL, version: UInt64) throws {
-    let fm = FileManager.default
-    let from = staged.path(percentEncoded: false)
-    for suffix in ["", "-wal", "-shm"] where fm.fileExists(atPath: from + suffix) {
-      try fm.moveItem(atPath: from + suffix, toPath: databasePath + suffix)
-    }
-    try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: databasePath)
-    try highWaterMark.write(version)
   }
 
   /// Unlock another vault read-only and read the accounts it could bring into `target`
@@ -232,6 +163,10 @@ nonisolated struct VaultService {
       return .wrongPassword
     case VaultError.notFound:
       return .notAVault
+    case VaultError.headerChanged:
+      return .notNow(
+        "The master password or recovery key was changed outside this window. Lock PassFort, "
+          + "unlock it, and try again.")
     case VaultManifest.Failure.macMismatch:
       return .tampered
     case VaultManifest.Failure.rollbackDetected(let fileVersion, let lastSeen):

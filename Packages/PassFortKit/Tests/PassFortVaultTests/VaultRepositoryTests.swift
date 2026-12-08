@@ -47,7 +47,7 @@ import Testing
 
   private func reopen(_ h: Harness) async throws -> VaultRepository {
     try await VaultRepository.open(
-      database: try h.database, session: try h.newSession(), deviceID: device,
+      database: try h.database, session: try h.newSession(), header: h.header, deviceID: device,
       highWater: h.highWater)
   }
 

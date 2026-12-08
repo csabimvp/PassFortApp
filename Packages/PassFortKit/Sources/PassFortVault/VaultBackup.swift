@@ -75,17 +75,14 @@ public enum VaultBackup {
 
   // MARK: - Inspect
 
-  /// A cheap structural check, no password: opens read-only, runs `quick_check`, and requires
-  /// the §5.3 header and the manifest row. `nil` means "not a usable PassFort vault".
+  /// A cheap structural check, no password: opens without migrating, runs `quick_check`, and
+  /// requires the §5.3 header and the manifest row. `nil` means "not a usable PassFort vault".
   ///
   /// This proves the file is a vault, not that it is *the* vault -- the manifest MAC and the
   /// header are only verified by an unlock.
   public static func inspect(_ url: URL) -> Info? {
     let path = url.path(percentEncoded: false)
-    guard FileManager.default.fileExists(atPath: path) else { return nil }
-    var config = Configuration()
-    config.readonly = true
-    guard let queue = try? DatabaseQueue(path: path, configuration: config) else { return nil }
+    guard let queue = VaultDatabase.openForInspection(atPath: path) else { return nil }
     return try? queue.read { db in
       guard try String.fetchOne(db, sql: "PRAGMA quick_check") == "ok" else { return nil }
       return try readInfo(db)
@@ -94,20 +91,33 @@ public enum VaultBackup {
 
   // MARK: - Naming and retention
 
-  /// `passfort-vault-<vault-uuid>-<UTC yyyyMMdd'T'HHmmss'Z'>.sqlite`. The UUID keeps several
-  /// vaults apart in one folder; the timestamp makes names sort chronologically.
-  public static func fileName(vaultID: UUID, at date: Date) -> String {
-    "\(namePrefix(for: vaultID))\(timestamp(date)).sqlite"
+  /// `passfort-<name>-<vault-uuid>-<UTC yyyyMMdd'T'HHmmss'Z'>.sqlite`. The name is for people
+  /// (`vault` when there is none); only the UUID says whose backup it is, so renaming a vault
+  /// keeps its history together.
+  public static func fileName(vaultID: UUID, at date: Date, name: String? = nil) -> String {
+    let label = (name ?? "")
+      .split { !($0.isLetter || $0.isNumber || $0 == "_") }
+      .joined(separator: "-")
+      .prefix(40)
+    return
+      "passfort-\(label.isEmpty ? "vault" : String(label))-\(vaultID.uuidString.lowercased())-\(timestamp(date)).sqlite"
   }
 
   /// When a backup was taken, read back from its name (UTC, to the second). `nil` for any name
-  /// `fileName(vaultID:at:)` would not have produced -- a renamed copy simply shows no date.
+  /// `fileName(vaultID:at:name:)` would not have produced -- a renamed copy simply shows no date.
   public static func date(inFileName name: String) -> Date? {
+    parse(fileName: name)?.date
+  }
+
+  private static func parse(fileName: String) -> (vaultID: UUID, date: Date)? {
     let suffix = ".sqlite"
-    guard name.hasPrefix("passfort-vault-"), name.hasSuffix(suffix) else { return nil }
-    // The vault UUID has dashes too, so the stamp is whatever follows the *last* one.
-    guard let stamp = name.dropLast(suffix.count).split(separator: "-").last,
-      stamp.count == 16, stamp.dropFirst(8).first == "T", stamp.last == "Z"
+    guard fileName.hasPrefix("passfort-"), fileName.hasSuffix(suffix) else { return nil }
+    // Read from the end: the vault's name may itself contain dashes.
+    let body = fileName.dropLast(suffix.count)
+    let stamp = body.suffix(16)
+    guard stamp.count == 16, stamp.dropFirst(8).first == "T", stamp.last == "Z",
+      body.dropLast(16).last == "-",
+      let vaultID = UUID(uuidString: String(body.dropLast(17).suffix(36)))
     else { return nil }
     let digits = stamp.filter(\.isNumber)
     guard digits.count == 14,
@@ -117,23 +127,27 @@ public enum VaultBackup {
     else { return nil }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
-    return calendar.date(
+    let date = calendar.date(
       from: DateComponents(
         year: year, month: month, day: day, hour: hour, minute: minute, second: second))
+    return date.map { (vaultID, $0) }
   }
 
-  /// The backups of `vaultID` in `folder`, newest first. Only names `fileName(vaultID:at:)` would
-  /// have produced for that vault count, so other vaults' backups and unrelated files are ignored.
-  /// Ordering is by name, not modification time: NAS clocks and `mtime`s are not trustworthy.
-  /// A missing folder is not an error.
+  /// The backups of `vaultID` in `folder`, newest first, whatever the vault was called when each
+  /// was made. Only names `fileName(vaultID:at:name:)` would have produced count, so other vaults'
+  /// backups and unrelated files are ignored. Ordering is by the time in the name, not
+  /// modification time: NAS clocks and `mtime`s are not trustworthy. A missing folder is not an
+  /// error.
   public static func backups(in folder: URL, vaultID: UUID) throws -> [URL] {
     let fm = FileManager.default
     guard fm.fileExists(atPath: folder.path(percentEncoded: false)) else { return [] }
-    let prefix = namePrefix(for: vaultID)
     return try fm.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
-      .filter { $0.hasPrefix(prefix) && $0.hasSuffix(".sqlite") }
-      .sorted(by: >)
-      .map { folder.appending(path: $0) }
+      .compactMap { name -> (name: String, date: Date)? in
+        guard let parsed = parse(fileName: name), parsed.vaultID == vaultID else { return nil }
+        return (name, parsed.date)
+      }
+      .sorted { ($0.date, $0.name) > ($1.date, $1.name) }
+      .map { folder.appending(path: $0.name) }
   }
 
   /// Delete all but the newest `keep` backups of `vaultID` in `folder` (at least one is always
@@ -187,7 +201,14 @@ public enum VaultBackup {
       [.posixPermissions: 0o600], ofItemAtPath: staging.path(percentEncoded: false))
 
     var movedAside: URL?
-    let aside = databasePath + ".pre-restore-\(timestamp(now))"
+    // A package's old vault becomes a vault of its own beside it, not a file hidden inside.
+    let sibling = VaultPackage.package(ofDatabase: databasePath).flatMap {
+      fm.fileExists(atPath: databasePath)
+        ? VaultPackage.makeSetAside(of: $0, reason: "restore", now: now) : nil
+    }
+    let aside =
+      sibling.map(VaultPackage.databasePath(in:))
+      ?? databasePath + ".pre-restore-\(timestamp(now))"
     for suffix in ["", "-wal", "-shm"] {
       let source = databasePath + suffix
       guard fm.fileExists(atPath: source) else { continue }
@@ -226,10 +247,6 @@ public enum VaultBackup {
   /// mislabel a file -- the unlock still verifies the header through the AEAD.
   static func vaultID(inHeader header: Data) -> UUID? {
     try? VaultSession.vaultUUID(ofHeader: header)
-  }
-
-  private static func namePrefix(for vaultID: UUID) -> String {
-    "passfort-vault-\(vaultID.uuidString.lowercased())-"
   }
 
   private static func timestamp(_ date: Date) -> String {

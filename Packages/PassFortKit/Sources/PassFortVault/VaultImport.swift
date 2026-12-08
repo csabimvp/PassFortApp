@@ -42,6 +42,7 @@ public enum VaultImport {
     fromVaultAt databasePath: String, unlockingWith credential: Credential,
     into target: VaultRepository
   ) async throws -> ImportPlan {
+    let databasePath = source(databasePath)
     guard VaultDatabase.vaultExists(atPath: databasePath) else { throw Failure.notAVault }
     let database = try VaultDatabase(readOnlyAt: databasePath)
     guard try database.hasCurrentSchema else { throw Failure.unsupportedSchema }
@@ -89,5 +90,22 @@ public enum VaultImport {
         "\(deleted) deleted account\(deleted == 1 ? " is" : "s are") not offered")
     }
     return plan
+  }
+
+  /// A vault is picked or typed as its package, or the folder holding it; the database is inside.
+  /// A path with nothing at it is left alone, so another vault is never read in its place.
+  private static func source(_ path: String) -> String {
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+      isDirectory.boolValue
+    else { return path }
+    let folder = URL(fileURLWithPath: path)
+    if folder.pathExtension != VaultPackage.fileExtension {
+      let packages = VaultPackage.packages(in: folder)
+      if packages.count == 1 {
+        return VaultPackage.databasePath(in: folder.appending(path: packages[0]))
+      }
+    }
+    return VaultPackage.resolve(path)
   }
 }

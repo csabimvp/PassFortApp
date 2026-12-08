@@ -110,7 +110,7 @@ filesystem (under `~`), not under `/mnt/c`.
    join with the vault id from the app's Add a Device…:
 
    ```bash
-   passfort-cli sync join ~/passfort/vault.sqlite --endpoint https://<site>/api/v1 --vault-id <id>
+   passfort-cli sync join ~/passfort/Personal.pfvault --endpoint https://<site>/api/v1 --vault-id <id>
    ```
 
    The first vault you create or join becomes the default, so later commands need no path.
@@ -120,16 +120,21 @@ WSL2 there is no clipboard support, so use `get`.
 
 ## Usage
 
-On first launch, create a vault and choose a master password. The app then shows a recovery key
+On first launch, name your vault and choose a master password. The app then shows a recovery key
 once. Store it somewhere safe and offline: it is the only way back in if you forget the master
 password.
+
+A vault is one item, `<Name>.pfvault`. Open it where it is with File ▸ Open Vault, switch with
+Open Recent, and rename it with File ▸ Rename Vault or in Finder. A vault made by an earlier
+version is converted the first time you unlock it, and its old files go to the Trash.
 
 - **Backups.** In Settings, choose a backup folder (a NAS share works well) and how many backups
   to keep. Backups are encrypted like the vault and verified after each write.
 - **Moving to another Mac.** Copy a backup over and use Restore from Backup on the new Mac (the
   link on the first screen, or the File menu). The vault it replaces is kept as a safety copy,
-  never deleted. The File menu also starts, opens or joins another vault in place of this one.
-- **Sync.** In Settings ▸ Sync, enter the server address (`https://<site>/api/v1`) and its
+  never deleted. File ▸ New Vault and Join Synced Vault make a separate vault and leave this one
+  as it is.
+- **Sync.** In Settings ▸ Backup & Sync, enter the server address (`https://<site>/api/v1`) and its
   enrollment secret to put the open vault on the server. On another Mac, choose Join a Synced
   Vault (on the first screen, or the File menu) and paste the invite from Add a Device…. Then
   unlock with the same master password. A Linux or WSL2 machine joins with `passfort-cli sync join`
@@ -138,16 +143,18 @@ password.
 - **Leaving.** `passfort-cli export` writes a whole vault as plaintext JSON after you type a
   confirmation phrase. Delete the file once you've imported it elsewhere.
 
+To point the CLI at a vault the app uses, press Copy Command in Settings ▸ Vault and run it.
+
 The CLI works on the same vault format. It remembers your vaults by name, and the first one becomes
 the default, so most commands need only an account:
 
 ```bash
-passfort-cli init ~/passfort/vault.sqlite   # create a vault; it becomes the default
+passfort-cli init ~/passfort/Personal       # create Personal.pfvault; it becomes the default
 passfort-cli add --title GitHub --username me --prompt-password
 passfort-cli list
 passfort-cli copy github                    # the password, on the clipboard until pasted
 passfort-cli fill github                    # opens the site; username, then password
-passfort-cli vault add work ~/work.sqlite   # another vault: passfort-cli list --vault work
+passfort-cli vault add work ~/Work.pfvault  # another vault: passfort-cli list --vault work
 ```
 
 An account is named by its title or part of it. When several match, the CLI asks which one you
