@@ -49,6 +49,9 @@ nonisolated struct VaultService {
   /// Cheap, side-effect-free (§2.3): is there an initialised vault at the path?
   func exists() -> Bool { Vault.exists(databasePath: databasePath) }
 
+  /// Is anything at the path at all? A file that is there but unreadable is `unlock`'s to report.
+  func hasFile() -> Bool { FileManager.default.fileExists(atPath: databasePath) }
+
   /// Measure Argon2id on this machine. Blocks ~500 ms — call inside
   /// `Task.detached` so the UI keeps animating.
   func calibrate(targetMs: UInt32 = 500) throws -> KdfParameters {

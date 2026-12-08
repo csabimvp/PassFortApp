@@ -5,6 +5,8 @@ import SwiftUI
 /// generate a recovery key. Calibration + creation run in `AppModel.createVault`.
 struct CreateVaultView: View {
   @Environment(AppModel.self) private var model
+  /// Optional so previews that only inject `AppModel` keep working.
+  @Environment(VaultLocationModel.self) private var location: VaultLocationModel?
   @State private var password = ""
   @State private var confirm = ""
   @State private var withRecovery = true
@@ -45,13 +47,19 @@ struct CreateVaultView: View {
       if working { ProgressView("Calibrating & creating…") }
 
       Divider()
-      HStack {
-        Text("Setting up a new Mac?").font(.caption).foregroundStyle(.secondary)
-        RestoreBackupButton().buttonStyle(.link).font(.caption)
-        Text("or").font(.caption).foregroundStyle(.secondary)
+      Text("Already have a vault?").font(.caption).foregroundStyle(.secondary)
+      HStack(spacing: 12) {
+        Button("Open Vault…") { location?.chooseAndLocate() }
+        RestoreBackupButton()
         Button("Join a Synced Vault…") { joining = true }
-          .buttonStyle(.link).font(.caption)
           .disabled(!model.syncAvailable)
+      }
+      .buttonStyle(.link).font(.caption)
+
+      if case .failed(let message) = location?.step {
+        Label(message, systemImage: "xmark.octagon")
+          .font(.callout).foregroundStyle(Palette.danger)
+          .fixedSize(horizontal: false, vertical: true)
       }
     }
     .padding(32)

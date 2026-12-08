@@ -106,6 +106,11 @@ final class AppModel {
 
   func unlock(password: Data) async {
     guard !state.isUnlocking else { return }  // the Unlock screen can double-submit
+    // Moved or deleted since the window opened: opening the path would create an empty database.
+    guard service.hasFile() else {
+      state = .needsVault
+      return
+    }
     state = .unlocking
     await retireSync()
     do {

@@ -19,6 +19,11 @@ struct VaultFileCommands: Commands {
 
   private var canReplace: Bool { Self.canReplace(model, location) }
 
+  /// With no vault to leave, Open uses the chosen one where it is.
+  private var canLocate: Bool {
+    model.state == .needsVault && !location.isBusy && !location.needsRelaunch
+  }
+
   var body: some Commands {
     CommandGroup(replacing: .newItem) {
       Button("New Account…") {
@@ -32,8 +37,15 @@ struct VaultFileCommands: Commands {
       Divider()
       Button("New Vault…") { show(.newVault) }
         .disabled(!canReplace)
-      Button("Open Vault…") { show(.openVault) }
-        .disabled(!canReplace)
+      Button("Open Vault…") {
+        if canLocate {
+          MainWindow.bringForward(openWindow)
+          location.chooseAndLocate()
+        } else {
+          show(.openVault)
+        }
+      }
+      .disabled(!canReplace && !canLocate)
       Button("Join Synced Vault…") { show(.joinVault) }
         .disabled(!canReplace || !model.syncAvailable)
       Divider()

@@ -63,15 +63,28 @@ nonisolated struct SystemFolderChecker: FolderChecking {
 nonisolated struct VaultLocationRecord: Codable, Equatable, Sendable {
   let bookmark: Data
   let path: String
+  /// The database's path inside the folder, for a vault that was located where it already was.
+  /// `nil` -- every record written by a move -- is `PassFort/vault.sqlite`.
+  var file: String?
+}
+
+/// The vault last seen at the current path: where it was, and which one. What tells "your vault is
+/// gone" apart from a first run, and lets Locate recognise the same vault somewhere else.
+nonisolated struct KnownVault: Codable, Equatable, Sendable {
+  let path: String
+  let vaultID: UUID
 }
 
 nonisolated protocol VaultLocationStore: Sendable {
   func load() -> VaultLocationRecord?
   func save(_ record: VaultLocationRecord?)
+  func loadKnownVault() -> KnownVault?
+  func save(knownVault: KnownVault?)
 }
 
 nonisolated struct UserDefaultsVaultLocationStore: VaultLocationStore {
   static let key = "vault.location"
+  static let knownKey = "vault.known"
   /// `UserDefaults` is documented as thread-safe; it just isn't annotated `Sendable`.
   nonisolated(unsafe) private let defaults: UserDefaults
 
@@ -86,6 +99,18 @@ nonisolated struct UserDefaultsVaultLocationStore: VaultLocationStore {
       defaults.set(data, forKey: Self.key)
     } else {
       defaults.removeObject(forKey: Self.key)
+    }
+  }
+
+  func loadKnownVault() -> KnownVault? {
+    defaults.data(forKey: Self.knownKey).flatMap { try? JSONDecoder().decode(KnownVault.self, from: $0) }
+  }
+
+  func save(knownVault: KnownVault?) {
+    if let knownVault, let data = try? JSONEncoder().encode(knownVault) {
+      defaults.set(data, forKey: Self.knownKey)
+    } else {
+      defaults.removeObject(forKey: Self.knownKey)
     }
   }
 }
@@ -112,9 +137,15 @@ nonisolated enum VaultLocation {
 
   /// `<chosen>/PassFort/vault.sqlite`. The subfolder keeps the database, its `-wal`/`-shm` and
   /// the Spotlight marker from cluttering whatever folder was picked (an external drive's root).
-  static func databasePath(inChosenFolder folder: URL) -> String {
-    folder.appending(path: folderName, directoryHint: .isDirectory)
-      .appending(path: fileName).path(percentEncoded: false)
+  /// A located vault says where it is in the folder instead (`VaultLocationRecord.file`).
+  static func databasePath(inChosenFolder folder: URL, file: String? = nil) -> String {
+    folder.appending(path: file ?? "\(folderName)/\(fileName)").path(percentEncoded: false)
+  }
+
+  /// A bookmark follows its folder into the Trash; a vault there must not open as if nothing
+  /// happened, only to disappear when the Trash is emptied.
+  static func isInTrash(_ path: String) -> Bool {
+    path.contains("/.Trash/") || path.contains("/.Trashes/")
   }
 
   /// The anti-rollback mark for a vault in a chosen folder: in the app's own storage, never beside
@@ -132,7 +163,7 @@ nonisolated enum VaultLocation {
     store: any VaultLocationStore = UserDefaultsVaultLocationStore()
   ) -> Resolution {
     guard let record = store.load() else { return .standard }
-    let missing = databasePath(inChosenFolder: URL(fileURLWithPath: record.path))
+    let missing = databasePath(inChosenFolder: URL(fileURLWithPath: record.path), file: record.file)
 
     var stale = false
     guard
@@ -152,9 +183,15 @@ nonisolated enum VaultLocation {
         path: missing, reason: "“\(folder.lastPathComponent)” isn't available. Is the drive connected?")
     }
 
-    if stale, let fresh = try? FolderDestination.makeBookmark(for: folder) {
-      store.save(VaultLocationRecord(bookmark: fresh, path: folder.path(percentEncoded: false)))
+    if isInTrash(folder.path(percentEncoded: false)) {
+      return .unavailable(path: missing, reason: "“\(folder.lastPathComponent)” is in the Trash.")
     }
-    return .custom(Custom(folder: folder, databasePath: databasePath(inChosenFolder: folder)))
+
+    if stale, let fresh = try? FolderDestination.makeBookmark(for: folder) {
+      store.save(
+        VaultLocationRecord(bookmark: fresh, path: folder.path(percentEncoded: false), file: record.file))
+    }
+    return .custom(
+      Custom(folder: folder, databasePath: databasePath(inChosenFolder: folder, file: record.file)))
   }
 }

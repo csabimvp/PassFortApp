@@ -44,6 +44,8 @@ struct PassFortApp: App {
         .tint(Palette.primary)
         .onChange(of: model.state) { old, new in
           if BackupModel.isLock(from: old, to: new) { Task { await backup.vaultDidLock() } }
+          // Not mid-swap, while the files are being moved about.
+          if new != .unlocking { location.refreshVaultPresence() }
         }
         .onChange(of: scenePhase) { _, phase in
           if phase == .background { model.lock() }

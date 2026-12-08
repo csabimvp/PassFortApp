@@ -5,11 +5,17 @@ import SwiftUI
 /// `NavigationSplitView` was triggering an AppKit layout-recursion warning).
 struct RootView: View {
   @Environment(AppModel.self) private var model
+  /// Optional so previews that only inject `AppModel` keep working.
+  @Environment(VaultLocationModel.self) private var location: VaultLocationModel?
 
   var body: some View {
     switch model.state {
     case .needsVault:
-      CreateVaultView()
+      if location?.isVaultMissing == true {
+        VaultMissingView()
+      } else {
+        CreateVaultView()
+      }
     case .locked, .unlocking:
       UnlockView()
     case .showingRecoveryKey(let key):

@@ -19,6 +19,9 @@ struct VaultLocationModelTests {
     private var record: VaultLocationRecord?
     func load() -> VaultLocationRecord? { lock.withLock { record } }
     func save(_ record: VaultLocationRecord?) { lock.withLock { self.record = record } }
+    private var known: KnownVault?
+    func loadKnownVault() -> KnownVault? { lock.withLock { known } }
+    func save(knownVault: KnownVault?) { lock.withLock { known = knownVault } }
   }
 
   private struct FakeChecker: FolderChecking {
