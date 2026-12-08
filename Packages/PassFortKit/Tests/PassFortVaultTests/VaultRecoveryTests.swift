@@ -57,6 +57,26 @@ import Testing
     }
   }
 
+  @Test func aRefusedVaultKeepsItsPasswordAndRecoveryKey() async throws {
+    let (dir, path) = try tempPath()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let (_, recovery) = try await Vault.createWithRecovery(
+      databasePath: path, password: Data("pw".utf8), params: fastParams, deviceID: device)
+    let mark = HighWaterMark(sidecarFor: path)
+    try mark.write(9)  // this Mac has seen a newer version: the file looks rolled back
+
+    await #expect(throws: VaultManifest.Failure.self) {
+      try await Vault.recover(
+        databasePath: path, recoveryKey: recovery, newPassword: Data("new".utf8), deviceID: device)
+    }
+
+    try mark.write(0)
+    _ = try await Vault.unlock(databasePath: path, password: Data("pw".utf8), deviceID: device)
+    _ = try await Vault.recover(
+      databasePath: path, recoveryKey: recovery, newPassword: Data("new".utf8), deviceID: device)
+  }
+
   @Test func rotateRecoveryKeyInvalidatesTheOldOne() async throws {
     let (dir, path) = try tempPath()
     defer { try? FileManager.default.removeItem(at: dir) }

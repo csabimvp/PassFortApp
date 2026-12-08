@@ -196,6 +196,14 @@ public actor VaultRepository {
     return recovery
   }
 
+  /// Re-wrap under `new` without the current password -- `Vault.recover`, whose session was
+  /// opened by the recovery key.
+  func resetPassword(to new: Data) async throws {
+    let newHeader = try await session.rewrap(newPassword: new)
+    try await replaceHeader(sessionHeader, with: newHeader)
+    sessionHeader = newHeader
+  }
+
   /// Write a header this device built from `expected`, only if that is still the stored one.
   private func replaceHeader(_ expected: Data, with header: Data) async throws {
     try await database.dbQueue.write { db in

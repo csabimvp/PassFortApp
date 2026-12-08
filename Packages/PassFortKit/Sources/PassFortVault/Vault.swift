@@ -69,6 +69,9 @@ public enum Vault {
   /// immediately re-wrap to `newPassword`. **The recovery slot is consumed** -- the
   /// resulting header is password-only, so the caller should rotate in a fresh
   /// recovery key afterwards (`VaultRepository.rotateRecoveryKey`).
+  ///
+  /// The manifest and anti-rollback checks run before the header is written, so a vault that
+  /// is refused keeps its password and its recovery key.
   public static func recover(
     databasePath: String, recoveryKey: RecoveryKey, newPassword: Data, deviceID: UUID,
     highWater: HighWaterMark? = nil
@@ -80,11 +83,11 @@ public enum Vault {
     }
     let session = try VaultSession.openWithRecovery(
       header: oldHeader, recoveryKey: recoveryKey.raw)
-    let newHeader = try await session.rewrap(newPassword: newPassword)
-    try await database.dbQueue.write { db in try VaultMeta.writeLocalHeader(db, newHeader) }
-    return try await VaultRepository.open(
-      database: database, session: session, header: newHeader, deviceID: deviceID,
+    let repository = try await VaultRepository.open(
+      database: database, session: session, header: oldHeader, deviceID: deviceID,
       highWater: highWater ?? HighWaterMark(sidecarFor: databasePath))
+    try await repository.resetPassword(to: newPassword)
+    return repository
   }
 
   /// Open an existing vault: migrate storage, read the stored header, unlock the
