@@ -14,6 +14,9 @@ enum AppError: Error, Equatable {
   /// backup or a rolled-back file. The versions drive the Unlock screen's
   /// "this was a backup I restored" prompt (Phase 3).
   case rolledBack(fileVersion: UInt64, lastSeen: UInt64)
+  /// The recovery key didn't open the vault, or the vault has none. The value is the full sentence
+  /// to show.
+  case recoveryRefused(String)
   /// A folder can't hold the live vault (network drive, synced folder, not writable...). The value
   /// is the full sentence to show.
   case locationNotAllowed(String)
@@ -64,7 +67,7 @@ enum AppError: Error, Equatable {
     case .rolledBack(let fileVersion, let lastSeen):
       return "This vault is v\(fileVersion); this Mac last saw v\(lastSeen). It looks rolled back."
     case .locationNotAllowed(let reason), .importRefused(let reason),
-      .notNow(let reason), .sync(let reason):
+      .recoveryRefused(let reason), .notNow(let reason), .sync(let reason):
       return reason
     case .notABackup:
       return "That file isn't a PassFort vault backup."

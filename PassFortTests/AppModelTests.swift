@@ -28,6 +28,84 @@ struct AppModelTests {
       deviceID: VaultService.deviceID)
   }
 
+  // MARK: - Recovery
+
+  private func makeRecoverableVault(at path: String) async throws -> RecoveryKey {
+    try await Vault.createWithRecovery(
+      databasePath: path, password: Data("forgotten".utf8), params: fastParams,
+      deviceID: VaultService.deviceID
+    ).recovery
+  }
+
+  @Test func recoveringSetsThePasswordAndShowsAReplacementKey() async throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let path = dir.appending(path: "v.sqlite").path(percentEncoded: false)
+    let key = try await makeRecoverableVault(at: path)
+
+    let model = AppModel(databasePath: path)
+    await model.recover(key: key, newPassword: Data("new".utf8))
+
+    guard case .showingRecoveryKey(let fresh) = model.state else {
+      Issue.record("expected the new key, got \(model.state)")
+      return
+    }
+    #expect(fresh != key)
+    #expect(model.recoveryKeyReplacesPrevious)
+    await model.confirmRecoveryKeyShown()
+    #expect(model.state == .unlocked)
+
+    model.lock()
+    await model.unlock(password: Data("new".utf8))
+    #expect(model.state == .unlocked)
+  }
+
+  @Test func recoveringWithAnotherKeyStaysLocked() async throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let path = dir.appending(path: "v.sqlite").path(percentEncoded: false)
+    _ = try await makeRecoverableVault(at: path)
+
+    let model = AppModel(databasePath: path)
+    await model.recover(key: .generate(), newPassword: Data("new".utf8))
+
+    #expect(
+      model.state == .locked(.recoveryRefused("That recovery key doesn't open this vault.")))
+    #expect(model.repo == nil)
+    model.clearLockError()
+    #expect(model.state == .locked())
+  }
+
+  @Test func recoveringAVaultWithoutAKeySaysSo() async throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let path = dir.appending(path: "v.sqlite").path(percentEncoded: false)
+    try await makeVault(at: path)
+
+    let model = AppModel(databasePath: path)
+    await model.recover(key: .generate(), newPassword: Data("new".utf8))
+
+    #expect(model.state == .locked(.recoveryRefused("This vault has no recovery key.")))
+  }
+
+  @Test func aRolledBackVaultCanBeRecoveredOnceAccepted() async throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let path = dir.appending(path: "v.sqlite").path(percentEncoded: false)
+    let key = try await makeRecoverableVault(at: path)
+    try HighWaterMark(sidecarFor: path).write(9)
+
+    let model = AppModel(databasePath: path)
+    await model.recover(key: key, newPassword: Data("new".utf8))
+    #expect(model.state == .locked(.rolledBack(fileVersion: 0, lastSeen: 9)))
+
+    await model.recover(key: key, newPassword: Data("new".utf8), acceptingRestore: true)
+    guard case .showingRecoveryKey = model.state else {
+      Issue.record("expected the new key, got \(model.state)")
+      return
+    }
+  }
+
   // MARK: - First run / unlock
 
   @Test func freshPathNeedsAVault() {

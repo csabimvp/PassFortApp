@@ -99,6 +99,22 @@ nonisolated struct VaultService {
     }
   }
 
+  /// Open with the recovery key and re-wrap to `newPassword` (§5.6). The key is spent: the caller
+  /// rotates in a fresh one.
+  func recover(key: RecoveryKey, newPassword: Data) async throws -> VaultRepository {
+    do {
+      return try await Vault.recover(
+        databasePath: databasePath, recoveryKey: key, newPassword: newPassword, deviceID: deviceID,
+        highWater: highWater)
+    } catch PassFortError.authFailed {
+      throw AppError.recoveryRefused("That recovery key doesn't open this vault.")
+    } catch PassFortError.notFound {
+      throw AppError.recoveryRefused("This vault has no recovery key.")
+    } catch {
+      throw Self.map(error)
+    }
+  }
+
   /// Build this path's vault from a synced one (`Vault.join`): the server's header, unlocked with
   /// `password`, and sync configured. The first sync run downloads the records.
   func join(

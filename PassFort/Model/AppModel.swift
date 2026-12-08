@@ -67,6 +67,8 @@ final class AppModel {
   /// Dropped by `lock()` like `repo` -- an auto-lock while the key is on screen must not leave
   /// an open session behind.
   private(set) var stagedRepo: VaultRepository?
+  /// Whether the recovery key on screen replaces one the user already wrote down.
+  private(set) var recoveryKeyReplacesPrevious = false
 
   /// Sync for the open vault (`m5-sync.md` A.11): non-nil exactly while `repo` is, whether sync
   /// is on or off, so Settings can turn it on. Stopped and dropped by `lock()`.
@@ -177,6 +179,40 @@ final class AppModel {
     await unlock(password: password)
   }
 
+  /// A forgotten master password: set `newPassword` with the recovery key (§5.6), then show the key
+  /// that replaces it. `acceptingRestore` first clears the anti-rollback mark, as at unlock.
+  func recover(key: RecoveryKey, newPassword: Data, acceptingRestore: Bool = false) async {
+    guard case .locked = state else { return }
+    guard service.hasFile() else {
+      state = .needsVault
+      return
+    }
+    state = .unlocking
+    await retireSync()
+    do {
+      if acceptingRestore { try? await service.acceptRestoredBackup() }
+      let repo = try await service.recover(key: key, newPassword: newPassword)
+      guard let fresh = try? await repo.rotateRecoveryKey() else {
+        state = .locked(
+          .notNow(
+            "Password changed, but no new recovery key was made. Unlock with the new password."))
+        return
+      }
+      stagedRepo = repo
+      recoveryKeyReplacesPrevious = true
+      state = .showingRecoveryKey(fresh)
+    } catch let error as AppError {
+      state = .locked(error)
+    } catch {
+      state = .locked(.io(String(describing: error)))
+    }
+  }
+
+  /// Drop the last failure's banner, when the Unlock screen changes what it is asking for.
+  func clearLockError() {
+    if case .locked = state { state = .locked() }
+  }
+
   /// First run: calibrate (off-main), create the vault as `name`, then either show the
   /// recovery key once or go straight to `.unlocked`. Returns the error on
   /// failure (state stays `.needsVault`); `nil` on success.
@@ -209,6 +245,7 @@ final class AppModel {
       }
       if let key {
         stagedRepo = repo
+        recoveryKeyReplacesPrevious = false
         state = .showingRecoveryKey(key)
       } else {
         try await adoptUnlocked(repo)
