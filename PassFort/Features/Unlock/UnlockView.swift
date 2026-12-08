@@ -3,15 +3,20 @@ import Foundation
 import PassFortVault
 import SwiftUI
 
-/// The `.locked` / `.unlocking` screen: a `SecureField` (with a Caps Lock warning), an Unlock
-/// button, and a banner for the last failure. The rollback banner carries the one action the
-/// user can take themselves — the GUI's `verify --accept-restore`.
+/// The `.locked` / `.unlocking` screen: which vault, a `SecureField` (with a Caps Lock warning), an
+/// Unlock button, and a banner for the last failure. The rollback banner carries the one action the
+/// user can take themselves — the GUI's `verify --accept-restore`. Restore from Backup shows only
+/// when the vault itself is the problem; File ▸ Restore from Backup… is always there.
 struct UnlockView: View {
   @Environment(AppModel.self) private var model
   /// Optional so previews that only inject `AppModel` keep working.
   @Environment(BackupModel.self) private var backup: BackupModel?
   @Environment(VaultLocationModel.self) private var location: VaultLocationModel?
+  @Environment(Workspace.self) private var workspace: Workspace?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var password = ""
+  /// Steps at every wrong password, to shake the field.
+  @State private var wrongAttempts = 0
   @FocusState private var passwordFocused: Bool
   @State private var capsLockOn = false
 
@@ -21,24 +26,25 @@ struct UnlockView: View {
         .resizable()
         .frame(width: 80, height: 80)
         .accessibilityHidden(true)
-      Text("PassFort")
-        .font(.title2.weight(.semibold))
-      // Which vault the password is for.
+      // Which vault the password is for, and the way to another one.
       if let location {
-        VStack(spacing: 2) {
-          Text(location.displayName).font(.headline)
-          Text(location.displayPath)
-            .font(.caption).foregroundStyle(.secondary)
-            .lineLimit(1).truncationMode(.middle)
-            .help(location.displayPath)
-        }
-        .frame(maxWidth: 320)
+        VaultSwitcher(location: location, workspace: workspace)
+          .frame(maxWidth: 320)
       }
 
       VStack(alignment: .leading, spacing: 6) {
         SecureField("Master password", text: $password)
           .textFieldStyle(.roundedBorder)
           .focused($passwordFocused)
+          .keyframeAnimator(initialValue: 0, trigger: wrongAttempts) { field, offset in
+            field.offset(x: reduceMotion ? 0 : offset)
+          } keyframes: { _ in
+            LinearKeyframe(-10, duration: 0.06)
+            LinearKeyframe(10, duration: 0.08)
+            LinearKeyframe(-6, duration: 0.08)
+            LinearKeyframe(6, duration: 0.08)
+            LinearKeyframe(0, duration: 0.06)
+          }
         if capsLockOn {
           Label("Caps Lock is on", systemImage: "capslock.fill")
             .font(.caption)
@@ -63,7 +69,14 @@ struct UnlockView: View {
       }
 
       Button(action: unlock) {
-        Text("Unlock").frame(maxWidth: .infinity)
+        // The spinner takes the label's place, so nothing below moves while the key is derived.
+        ZStack {
+          Text("Unlock").opacity(model.state.isUnlocking ? 0 : 1)
+          if model.state.isUnlocking {
+            ProgressView().controlSize(.small).accessibilityLabel("Unlocking")
+          }
+        }
+        .frame(maxWidth: .infinity)
       }
       .buttonStyle(.borderedProminent)
       .controlSize(.large)
@@ -71,11 +84,7 @@ struct UnlockView: View {
       .keyboardShortcut(.defaultAction)
       .disabled(password.isEmpty || model.state.isUnlocking)
 
-      if model.state.isUnlocking {
-        ProgressView("Deriving key…")
-      }
-
-      if !model.state.isUnlocking {
+      if case .locked(let error?) = model.state, error.suggestsRestore {
         RestoreBackupButton()
           .buttonStyle(.link)
           .foregroundStyle(Palette.primary)
@@ -96,6 +105,7 @@ struct UnlockView: View {
     .onAppear { passwordFocused = true }
     .onChange(of: model.state) { _, state in
       if state == .unlocked { password = "" }  // keep it on failure so a retry works
+      if state == .locked(.wrongPassword) { wrongAttempts += 1 }
     }
   }
 
@@ -126,6 +136,53 @@ struct UnlockView: View {
       Label(error.message, systemImage: "xmark.octagon")
         .foregroundStyle(Palette.danger)
     }
+  }
+}
+
+/// The vault's name as a menu of the others: the File menu's vault items, where the password is
+/// typed. The path is the tooltip.
+private struct VaultSwitcher: View {
+  let location: VaultLocationModel
+  /// `nil` in previews, which leaves the name alone.
+  let workspace: Workspace?
+  @Environment(AppModel.self) private var model
+
+  var body: some View {
+    if let workspace {
+      Menu {
+        ForEach(workspace.otherRecents, id: \.databasePath) { recent in
+          Button(workspace.menuTitle(of: recent)) {
+            Task { await workspace.open(recent) }
+          }
+        }
+        if !workspace.otherRecents.isEmpty { Divider() }
+        Button("Open Vault…") { workspace.chooseAndOpen() }
+        Button("New Vault…") { model.vaultSheet = .newVault }
+        Divider()
+        Button("Show Vault in Finder") { workspace.showVaultInFinder() }
+      } label: {
+        HStack(spacing: 6) {
+          name
+          Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+      }
+      .menuStyle(.button)
+      .buttonStyle(.plain)
+      .menuIndicator(.hidden)
+      .disabled(!workspace.canSwitch)
+      .help(location.displayPath)
+    } else {
+      name.help(location.displayPath)
+    }
+  }
+
+  private var name: some View {
+    HStack(spacing: 6) {
+      Image(systemName: "lock.square.stack").foregroundStyle(Palette.primary)
+      Text(location.displayName).lineLimit(1).truncationMode(.middle)
+    }
+    .font(.title2.weight(.semibold))
   }
 }
 

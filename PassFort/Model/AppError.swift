@@ -42,6 +42,15 @@ enum AppError: Error, Equatable {
     return false
   }
 
+  /// Whether the vault's file is what failed, so a backup may be the way out. A damaged header
+  /// reads as a wrong password (§13.1) and isn't counted.
+  var suggestsRestore: Bool {
+    switch self {
+    case .notAVault, .tampered, .io: true
+    default: false
+    }
+  }
+
   /// A plain sentence for a banner. `UnlockView`'s `.rolledBack` branch builds its
   /// own richer layout; everything else can use this.
   var message: String {

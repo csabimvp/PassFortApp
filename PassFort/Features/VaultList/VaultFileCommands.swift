@@ -1,4 +1,3 @@
-import PassFortVault
 import SwiftUI
 
 /// The File menu's vault items: New Account… ⌘N in place of SwiftUI's New Window (one vault, one
@@ -34,7 +33,7 @@ struct VaultFileCommands: Commands {
       .disabled(!workspace.canSwitch)
       Menu("Open Recent") {
         ForEach(workspace.otherRecents, id: \.databasePath) { recent in
-          Button(title(of: recent)) {
+          Button(workspace.menuTitle(of: recent)) {
             MainWindow.bringForward(openWindow)
             Task { await workspace.open(recent) }
           }
@@ -49,12 +48,7 @@ struct VaultFileCommands: Commands {
         workspace.startRename()
       }
       .disabled(!workspace.canRename)
-      Button("Show Vault in Finder") {
-        NSWorkspace.shared.activateFileViewerSelecting([
-          VaultPackage.package(ofDatabase: location.databasePath)
-            ?? URL(fileURLWithPath: location.databasePath)
-        ])
-      }
+      Button("Show Vault in Finder") { workspace.showVaultInFinder() }
       .disabled(model.state == .needsVault || !location.isUsable)
       Button("Join Synced Vault…") { show(.joinVault) }
         .disabled(!workspace.canSwitch || !model.syncAvailable)
@@ -69,11 +63,6 @@ struct VaultFileCommands: Commands {
         .keyboardShortcut("l", modifiers: .command)
         .disabled(model.state != .unlocked)
     }
-  }
-
-  private func title(of recent: RecentVault) -> String {
-    let path = VaultLocationModel.shown(recent.databasePath)
-    return "\(location.name(ofVaultAt: recent.databasePath)) — \(path)"
   }
 
   private func show(_ sheet: AppModel.VaultSheet) {

@@ -2,7 +2,7 @@ import AppKit
 import PassFortVault
 import SwiftUI
 
-/// "Restore from Backup…" as a link -- on the Unlock screen and the Create screen (a new Mac with
+/// "Restore from Backup…" as a link -- on the Unlock screen after a failure, and the Create screen (a new Mac with
 /// no vault yet). It only asks: the picker and the alerts are `RestoreBackupFlow`, on the vault
 /// window's root, which File ▸ Restore from Backup… opens too. Callers style it
 /// (`.buttonStyle(.link)` etc.).

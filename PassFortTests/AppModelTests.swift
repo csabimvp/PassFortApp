@@ -57,6 +57,14 @@ struct AppModelTests {
     #expect(model.repo == nil)
   }
 
+  @Test func restoreIsOfferedOnlyWhenTheVaultItselfFailed() {
+    #expect(AppError.tampered.suggestsRestore)
+    #expect(AppError.notAVault.suggestsRestore)
+    #expect(AppError.io("database disk image is malformed").suggestsRestore)
+    #expect(!AppError.wrongPassword.suggestsRestore)
+    #expect(!AppError.rolledBack(fileVersion: 1, lastSeen: 2).suggestsRestore)
+  }
+
   @Test func rightPasswordUnlocks() async throws {
     let dir = try tempDir()
     defer { try? FileManager.default.removeItem(at: dir) }

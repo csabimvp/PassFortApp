@@ -1,6 +1,20 @@
 import AppKit
+import PassFortVault
 
 extension Workspace {
+  /// A recent vault as a menu names it.
+  func menuTitle(of recent: RecentVault) -> String {
+    let path = VaultLocationModel.shown(recent.databasePath)
+    return "\(location.name(ofVaultAt: recent.databasePath)) — \(path)"
+  }
+
+  func showVaultInFinder() {
+    NSWorkspace.shared.activateFileViewerSelecting([
+      VaultPackage.package(ofDatabase: location.databasePath)
+        ?? URL(fileURLWithPath: location.databasePath)
+    ])
+  }
+
   /// Ask for a vault -- a `.pfvault`, or the folder an older one is in -- and use it where it is.
   func chooseAndOpen() {
     let panel = NSOpenPanel()
