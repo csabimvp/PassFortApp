@@ -40,7 +40,7 @@ import Testing
     try await VaultRepository.open(
       database: try VaultDatabase(path: h.path),
       session: try VaultSession.open(header: h.header, password: h.password),
-      deviceID: device, highWater: HighWaterMark(sidecarFor: h.path))
+      header: h.header, deviceID: device, highWater: HighWaterMark(sidecarFor: h.path))
   }
 
   // MARK: - Password history

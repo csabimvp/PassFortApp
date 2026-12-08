@@ -12,6 +12,9 @@ public enum VaultError: Error, Equatable {
   case alreadyInitialized
   /// `ExportConfirmation` was built with the wrong phrase.
   case exportNotConfirmed
+  /// The stored header is no longer the one this session was opened with: another program changed
+  /// the master password or recovery key. Lock and unlock before rewriting it.
+  case headerChanged
 }
 
 /// A crash-injection point in the write path, for the §8.2 mid-write kill test
@@ -55,6 +58,9 @@ public struct PushedRecord: Sendable, Equatable {
 public actor VaultRepository {
   private let database: VaultDatabase
   private let session: VaultSession
+  /// The header `session`'s password key belongs to. A new recovery slot is built from that key,
+  /// so writing one over any other header would bring back the password it replaced.
+  private var sessionHeader: Data
   private let deviceID: UUID
   private let highWater: HighWaterMark
   private let faultHook: FaultHook?
@@ -63,11 +69,12 @@ public actor VaultRepository {
   let clock: HLCClock
 
   private init(
-    database: VaultDatabase, session: VaultSession, deviceID: UUID, highWater: HighWaterMark,
-    faultHook: FaultHook?, clock: HLCClock
+    database: VaultDatabase, session: VaultSession, header: Data, deviceID: UUID,
+    highWater: HighWaterMark, faultHook: FaultHook?, clock: HLCClock
   ) {
     self.database = database
     self.session = session
+    self.sessionHeader = header
     self.deviceID = deviceID
     self.highWater = highWater
     self.faultHook = faultHook
@@ -92,8 +99,8 @@ public actor VaultRepository {
     }
     try highWater.write(0)
     return VaultRepository(
-      database: database, session: session, deviceID: deviceID, highWater: highWater,
-      faultHook: faultHook,
+      database: database, session: session, header: header, deviceID: deviceID,
+      highWater: highWater, faultHook: faultHook,
       clock: HLCClock(deviceID: deviceID, seed: nil, wallClock: wallClock))
   }
 
@@ -102,8 +109,8 @@ public actor VaultRepository {
   /// between a commit and its bump). Throws `VaultManifest.Failure` on tamper or
   /// rollback.
   public static func open(
-    database: VaultDatabase, session: VaultSession, deviceID: UUID, highWater: HighWaterMark,
-    faultHook: FaultHook? = nil, wallClock: WallClock = .system
+    database: VaultDatabase, session: VaultSession, header: Data, deviceID: UUID,
+    highWater: HighWaterMark, faultHook: FaultHook? = nil, wallClock: WallClock = .system
   ) async throws -> VaultRepository {
     let mark = try highWater.read()
     let state = try await VaultManifest.verifyAtUnlock(
@@ -111,8 +118,8 @@ public actor VaultRepository {
     if state.vaultVersion > mark { try highWater.write(state.vaultVersion) }
     let newest = try await database.dbQueue.read { db in try newestStamp(db) }
     return VaultRepository(
-      database: database, session: session, deviceID: deviceID, highWater: highWater,
-      faultHook: faultHook,
+      database: database, session: session, header: header, deviceID: deviceID,
+      highWater: highWater, faultHook: faultHook,
       clock: HLCClock(deviceID: deviceID, seed: newest, wallClock: wallClock))
   }
 
@@ -145,7 +152,8 @@ public actor VaultRepository {
   public func rotateRecoveryKey() async throws -> RecoveryKey {
     let recovery = RecoveryKey.generate()
     let newHeader = try await session.addRecoverySlot(recoveryKey: recovery.raw)
-    try await database.dbQueue.write { db in try VaultMeta.writeLocalHeader(db, newHeader) }
+    try await replaceHeader(sessionHeader, with: newHeader)
+    sessionHeader = newHeader
     return recovery
   }
 
@@ -158,14 +166,15 @@ public actor VaultRepository {
   /// `issueRecoveryKey`, a fresh slot is added in the same header write and its key
   /// returned (shown once, never stored); without it the vault ends up password-only.
   ///
-  /// - Throws: `PassFortError.authFailed` if `current` is wrong; the header is then
-  ///   unchanged.
+  /// - Throws: `PassFortError.authFailed` if `current` is wrong, `VaultError.headerChanged` if
+  ///   another program rewrote the header meanwhile; either way it is unchanged.
   public func changePassword(
     current: Data, new: Data, issueRecoveryKey: Bool
   ) async throws -> RecoveryKey? {
     // A second Argon2 pass against the stored header -- the session can't check a
     // password itself, and must not hand back the KEK to compare against.
-    _ = try VaultSession.open(header: try await header(), password: current)
+    let verified = try await header()
+    _ = try VaultSession.open(header: verified, password: current)
 
     var newHeader = try await session.rewrap(newPassword: new)
     var recovery: RecoveryKey?
@@ -174,9 +183,19 @@ public actor VaultRepository {
       newHeader = try await session.addRecoverySlot(recoveryKey: key.raw)
       recovery = key
     }
-    let header = newHeader
-    try await database.dbQueue.write { db in try VaultMeta.writeLocalHeader(db, header) }
+    // Before the write: the session already holds the new key, so if the write fails it must
+    // not be mistaken for the stored header's.
+    sessionHeader = newHeader
+    try await replaceHeader(verified, with: newHeader)
     return recovery
+  }
+
+  /// Write a header this device built from `expected`, only if that is still the stored one.
+  private func replaceHeader(_ expected: Data, with header: Data) async throws {
+    try await database.dbQueue.write { db in
+      guard try VaultMeta.read(db, .header) == expected else { throw VaultError.headerChanged }
+      try VaultMeta.writeLocalHeader(db, header)
+    }
   }
 
   // MARK: - Reads

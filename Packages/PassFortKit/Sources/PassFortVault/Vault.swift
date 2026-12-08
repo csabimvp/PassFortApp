@@ -83,7 +83,7 @@ public enum Vault {
     let newHeader = try await session.rewrap(newPassword: newPassword)
     try await database.dbQueue.write { db in try VaultMeta.writeLocalHeader(db, newHeader) }
     return try await VaultRepository.open(
-      database: database, session: session, deviceID: deviceID,
+      database: database, session: session, header: newHeader, deviceID: deviceID,
       highWater: highWater ?? HighWaterMark(sidecarFor: databasePath))
   }
 
@@ -117,8 +117,8 @@ public enum Vault {
 
     let session = try VaultSession.open(header: header, password: password)
     return try await VaultRepository.open(
-      database: database, session: session, deviceID: deviceID, highWater: highWater,
-      faultHook: faultHook)
+      database: database, session: session, header: header, deviceID: deviceID,
+      highWater: highWater, faultHook: faultHook)
   }
 
   /// Unlock through `pending` and make it the header, or `nil` to fall back to the stored one: a
@@ -137,7 +137,8 @@ public enum Vault {
     let repository: VaultRepository
     do {
       repository = try await VaultRepository.open(
-        database: database, session: session, deviceID: deviceID, highWater: highWater,
+        database: database, session: session, header: pending.header, deviceID: deviceID,
+        highWater: highWater,
         faultHook: faultHook)
     } catch VaultManifest.Failure.macMismatch {
       return nil

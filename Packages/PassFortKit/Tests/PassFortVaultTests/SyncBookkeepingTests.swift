@@ -47,7 +47,7 @@ import Testing
     try await VaultRepository.open(
       database: try h.database,
       session: try VaultSession.open(header: h.header, password: h.password),
-      deviceID: device, highWater: HighWaterMark(sidecarFor: h.path), wallClock: wallClock)
+      header: h.header, deviceID: device, highWater: HighWaterMark(sidecarFor: h.path), wallClock: wallClock)
   }
 
   // MARK: - HLC stamps

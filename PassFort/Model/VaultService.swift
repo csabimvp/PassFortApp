@@ -232,6 +232,10 @@ nonisolated struct VaultService {
       return .wrongPassword
     case VaultError.notFound:
       return .notAVault
+    case VaultError.headerChanged:
+      return .notNow(
+        "The master password or recovery key was changed outside this window. Lock PassFort, "
+          + "unlock it, and try again.")
     case VaultManifest.Failure.macMismatch:
       return .tampered
     case VaultManifest.Failure.rollbackDetected(let fileVersion, let lastSeen):
