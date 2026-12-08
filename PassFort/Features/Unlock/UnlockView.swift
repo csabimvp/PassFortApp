@@ -10,6 +10,7 @@ struct UnlockView: View {
   @Environment(AppModel.self) private var model
   /// Optional so previews that only inject `AppModel` keep working.
   @Environment(BackupModel.self) private var backup: BackupModel?
+  @Environment(VaultLocationModel.self) private var location: VaultLocationModel?
   @State private var password = ""
   @FocusState private var passwordFocused: Bool
   @State private var capsLockOn = false
@@ -22,6 +23,17 @@ struct UnlockView: View {
         .accessibilityHidden(true)
       Text("PassFort")
         .font(.title2.weight(.semibold))
+      // Which vault the password is for.
+      if let location {
+        VStack(spacing: 2) {
+          Text(location.displayName).font(.headline)
+          Text(location.displayPath)
+            .font(.caption).foregroundStyle(.secondary)
+            .lineLimit(1).truncationMode(.middle)
+            .help(location.displayPath)
+        }
+        .frame(maxWidth: 320)
+      }
 
       VStack(alignment: .leading, spacing: 6) {
         SecureField("Master password", text: $password)

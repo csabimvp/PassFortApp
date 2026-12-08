@@ -2,8 +2,8 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// File ▸ Open Vault (the code's name for it is "load": `AppModel.loadVault`, the `pre-load`
-/// label). Choose a vault file and type its password; on success the main window shows that vault,
+/// File ▸ Replace with a Vault File (the code's name for it is "load": `AppModel.loadVault`, the
+/// `pre-load` label). Choose a vault file and type its password; on success the main window shows that vault,
 /// unlocked, and this sheet says where the previous vault was kept.
 struct LoadVaultView: View {
   @Environment(AppModel.self) private var model
@@ -37,12 +37,12 @@ struct LoadVaultView: View {
 
   private var form: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Open a vault").font(.title3).bold()
+      Text("Replace with a vault file").font(.title3).bold()
 
       Text(
-        "PassFort replaces this vault with the one you choose: from another Mac, the command line, "
-          + "or one set aside by New Vault. The current vault is set aside next to it and "
-          + "kept, never deleted. The file you choose is copied, not moved."
+        "PassFort copies the file you choose into this vault's place, for example one set aside by "
+          + "New Vault. The current vault is set aside next to it and kept, never deleted. To use "
+          + "a vault where it is instead, use Open Vault."
       )
       .font(.caption).foregroundStyle(.secondary)
       .fixedSize(horizontal: false, vertical: true)
@@ -67,7 +67,7 @@ struct LoadVaultView: View {
         if working { ProgressView().controlSize(.small) }
         Spacer()
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-        Button("Open Vault", action: submit)
+        Button("Replace", action: submit)
           .keyboardShortcut(.defaultAction)
           .disabled(working || !canSubmit)
       }
@@ -84,7 +84,7 @@ struct LoadVaultView: View {
         .font(.system(.caption, design: .monospaced))
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
-      Text("To switch back, open that file the same way.")
+      Text("To switch back, replace with that file the same way.")
         .font(.caption).foregroundStyle(.secondary)
 
       HStack {

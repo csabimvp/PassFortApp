@@ -22,6 +22,9 @@ struct VaultLocationModelTests {
     private var known: KnownVault?
     func loadKnownVault() -> KnownVault? { lock.withLock { known } }
     func save(knownVault: KnownVault?) { lock.withLock { known = knownVault } }
+    private var recents: [RecentVault] = []
+    func loadRecents() -> [RecentVault] { lock.withLock { recents } }
+    func save(recents: [RecentVault]) { lock.withLock { self.recents = recents } }
   }
 
   private struct FakeChecker: FolderChecking {
@@ -141,8 +144,10 @@ struct VaultLocationModelTests {
     // The pointer switched...
     let record = try #require(f.store.load())
     #expect(record.path == f.chosen.path(percentEncoded: false))
-    // ...the new vault opens, with the mark in the app's storage and not beside it...
-    #expect(try await count(at: f.chosenPath, mark: f.customMark) == 2)
+    // ...the new vault opens, with a mark of its own in the app's storage and not beside it...
+    let mark = VaultLocation.markURL(named: try #require(record.mark), supportDirectory: f.support)
+    #expect(exists(mark.path(percentEncoded: false)))
+    #expect(try await count(at: f.chosenPath, mark: mark) == 2)
     #expect(!exists(f.chosenPath + ".hw"))
     // ...and the old one was kept aside, not deleted.
     #expect(!exists(f.defaultPath))

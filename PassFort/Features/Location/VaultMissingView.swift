@@ -5,6 +5,7 @@ import SwiftUI
 struct VaultMissingView: View {
   @Environment(AppModel.self) private var model
   @Environment(VaultLocationModel.self) private var location
+  @Environment(Workspace.self) private var workspace
   @State private var confirmingNew = false
 
   var body: some View {
@@ -32,7 +33,7 @@ struct VaultMissingView: View {
           location.refreshVaultPresence()
           model.reloadAfterRestore()
         }
-        Button("Locate Vault…") { location.chooseAndLocate() }
+        Button("Locate Vault…") { workspace.chooseAndOpen() }
           .keyboardShortcut(.defaultAction)
       }
 

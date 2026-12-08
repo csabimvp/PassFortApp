@@ -20,6 +20,9 @@ struct VaultLocationTests {
     private var known: KnownVault?
     func loadKnownVault() -> KnownVault? { lock.withLock { known } }
     func save(knownVault: KnownVault?) { lock.withLock { known = knownVault } }
+    private var recents: [RecentVault] = []
+    func loadRecents() -> [RecentVault] { lock.withLock { recents } }
+    func save(recents: [RecentVault]) { lock.withLock { self.recents = recents } }
   }
 
   private func makeFolder() throws -> URL {

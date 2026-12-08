@@ -1,15 +1,16 @@
 import SwiftUI
 
 /// The File menu's vault items: New Account… ⌘N in place of SwiftUI's New Window (one vault, one
-/// window -- and ⌘N was claimed twice), the operations that put another vault in this one's place,
-/// Restore from Backup, and Lock. They used to sit in Settings; as commands they read like a document app's
-/// New / Open, and Lock's ⌘L shows in a menu. Each sheet opens on the vault window, brought forward
-/// first so it doesn't open behind Settings.
+/// window -- and ⌘N was claimed twice), Open and Open Recent (which use a vault where it is), the
+/// operations that put another vault in this one's place, Restore from Backup, and Lock. Each sheet
+/// opens on the vault window, brought forward first so it doesn't open behind Settings.
 struct VaultFileCommands: Commands {
-  let model: AppModel
-  let location: VaultLocationModel
+  let workspace: Workspace
 
   @Environment(\.openWindow) private var openWindow
+
+  private var model: AppModel { workspace.model }
+  private var location: VaultLocationModel { workspace.location }
 
   /// The swaps need the vault open, and the files free to move. Settings ▸ Vault's New Vault…
   /// asks the same.
@@ -18,11 +19,6 @@ struct VaultFileCommands: Commands {
   }
 
   private var canReplace: Bool { Self.canReplace(model, location) }
-
-  /// With no vault to leave, Open uses the chosen one where it is.
-  private var canLocate: Bool {
-    model.state == .needsVault && !location.isBusy && !location.needsRelaunch
-  }
 
   var body: some Commands {
     CommandGroup(replacing: .newItem) {
@@ -38,14 +34,25 @@ struct VaultFileCommands: Commands {
       Button("New Vault…") { show(.newVault) }
         .disabled(!canReplace)
       Button("Open Vault…") {
-        if canLocate {
-          MainWindow.bringForward(openWindow)
-          location.chooseAndLocate()
-        } else {
-          show(.openVault)
-        }
+        MainWindow.bringForward(openWindow)
+        workspace.chooseAndOpen()
       }
-      .disabled(!canReplace && !canLocate)
+      .keyboardShortcut("o", modifiers: .command)
+      .disabled(!workspace.canSwitch)
+      Menu("Open Recent") {
+        ForEach(workspace.otherRecents, id: \.databasePath) { recent in
+          Button(title(of: recent)) {
+            MainWindow.bringForward(openWindow)
+            Task { await workspace.open(recent) }
+          }
+        }
+        Divider()
+        Button("Clear Menu") { location.forgetRecents() }
+          .disabled(workspace.otherRecents.isEmpty)
+      }
+      .disabled(!workspace.canSwitch)
+      Button("Replace with a Vault File…") { show(.openVault) }
+        .disabled(!canReplace)
       Button("Join Synced Vault…") { show(.joinVault) }
         .disabled(!canReplace || !model.syncAvailable)
       Divider()
@@ -59,6 +66,11 @@ struct VaultFileCommands: Commands {
         .keyboardShortcut("l", modifiers: .command)
         .disabled(model.state != .unlocked)
     }
+  }
+
+  private func title(of recent: RecentVault) -> String {
+    let path = (recent.databasePath as NSString).abbreviatingWithTildeInPath
+    return "\(location.name(ofVaultAt: recent.databasePath)) — \(path)"
   }
 
   private func show(_ sheet: AppModel.VaultSheet) {

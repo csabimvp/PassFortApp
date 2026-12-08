@@ -94,7 +94,7 @@ final class BackupModel {
   /// counted, with no folder or no backup yet, or when the folder can't be read.
   private(set) var backupCount: Int?
 
-  private let databasePath: String
+  private var databasePath: String
   private let destination: any BackupDestination
   private let bookmarks: any BookmarkStore
   private let defaults: UserDefaults
@@ -138,6 +138,12 @@ final class BackupModel {
   var failureMessage: String? {
     if case .failed(let message) = status { return message }
     return nil
+  }
+
+  /// Another vault is current. The folder is the same one; backups are told apart by vault id.
+  func use(databasePath: String) {
+    self.databasePath = databasePath
+    backupCount = nil
   }
 
   // MARK: - Folder

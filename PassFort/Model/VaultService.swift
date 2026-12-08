@@ -52,6 +52,11 @@ nonisolated struct VaultService {
   /// Is anything at the path at all? A file that is there but unreadable is `unlock`'s to report.
   func hasFile() -> Bool { FileManager.default.fileExists(atPath: databasePath) }
 
+  /// Which file is at the path: it changes when the vault is replaced rather than written.
+  func fileNumber() -> Int? {
+    (try? FileManager.default.attributesOfItem(atPath: databasePath))?[.systemFileNumber] as? Int
+  }
+
   /// Measure Argon2id on this machine. Blocks ~500 ms — call inside
   /// `Task.detached` so the UI keeps animating.
   func calibrate(targetMs: UInt32 = 500) throws -> KdfParameters {

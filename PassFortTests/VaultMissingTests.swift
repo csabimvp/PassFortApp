@@ -21,6 +21,9 @@ struct VaultMissingTests {
     func save(_ record: VaultLocationRecord?) { lock.withLock { self.record = record } }
     func loadKnownVault() -> KnownVault? { lock.withLock { known } }
     func save(knownVault: KnownVault?) { lock.withLock { known = knownVault } }
+    private var recents: [RecentVault] = []
+    func loadRecents() -> [RecentVault] { lock.withLock { recents } }
+    func save(recents: [RecentVault]) { lock.withLock { self.recents = recents } }
   }
 
   private struct Fixture {
@@ -150,19 +153,18 @@ struct VaultMissingTests {
     try move(f.defaultPath, to: path(folder, "vault.sqlite"))
     let model = f.model()
 
-    model.locate(in: folder)
+    let opening = try #require(try model.opening(folder: folder))
+    try model.commit(opening)
 
-    #expect(model.needsRelaunch)
-    #expect(exists(path(folder, "vault.sqlite")))
+    #expect(opening.seen == seen)
     #expect(!exists(path(folder, "PassFort")))  // nothing copied
-    #expect(try HighWaterMark(url: f.mark).read() == seen)
-
     guard case .custom(let custom) = VaultLocation.resolveAtLaunch(store: f.store) else {
       Issue.record("expected .custom")
       return
     }
     #expect(custom.databasePath.hasSuffix("/Keymaker/vault.sqlite"))
-    let app = AppModel(databasePath: custom.databasePath, highWaterURL: f.mark)
+    let mark = VaultLocation.markURL(named: custom.mark, supportDirectory: f.support)
+    let app = AppModel(databasePath: custom.databasePath, highWaterURL: mark)
     await app.unlock(password: password)
     #expect(app.state == .unlocked)
     #expect(app.summaries.count == 3)
@@ -173,15 +175,14 @@ struct VaultMissingTests {
     defer { f.remove() }
     try await makeVault(at: f.defaultPath, writes: 5)
     _ = f.model()
-    try HighWaterMark(url: f.mark).write(9)
     for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: f.defaultPath + suffix) }
     let folder = try f.folder("other")
     try await makeVault(at: path(folder, "Work.sqlite"), writes: 1)
 
-    f.model().locate(in: folder)
+    let opening = try #require(try f.model().opening(folder: folder))
 
-    #expect(f.store.load()?.file == "Work.sqlite")
-    #expect(try HighWaterMark(url: f.mark).read() == 0)
+    #expect(opening.vault.record?.file == "Work.sqlite")
+    #expect(opening.seen == 0)
   }
 
   @Test func aFolderWithoutOneVaultIsRefused() async throws {
@@ -195,13 +196,8 @@ struct VaultMissingTests {
     try await makeVault(at: path(backups, VaultBackup.fileName(vaultID: UUID(), at: .now)))
 
     for (folder, expected) in [(empty, "no PassFort vault"), (backups, "backups"), (two, "more than one")] {
-      let model = f.model()
-      model.locate(in: folder)
-      guard case .failed(let message) = model.step else {
-        Issue.record("expected .failed for \(folder.lastPathComponent), got \(model.step)")
-        continue
-      }
-      #expect(message.contains(expected))
+      let error = #expect(throws: AppError.self) { _ = try f.model().opening(folder: folder) }
+      #expect(error?.message.contains(expected) == true)
     }
     #expect(f.store.load() == nil)
   }

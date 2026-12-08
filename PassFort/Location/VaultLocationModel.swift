@@ -38,6 +38,10 @@ final class VaultLocationModel {
   /// There was a vault at `databasePath` and there is none now. Only meaningful while the app has
   /// no vault; the screen then offers to find it rather than to create one.
   private(set) var isVaultMissing = false
+  /// The vaults Open Recent offers, newest first, the current one included.
+  private(set) var recents: [RecentVault] = []
+  /// The stored record this location was resolved from; the store may since point elsewhere.
+  private let record: VaultLocationRecord?
 
   private let store: any VaultLocationStore
   private let checker: any FolderChecking
@@ -56,12 +60,19 @@ final class VaultLocationModel {
     self.checker = checker
     self.supportDirectory = supportDirectory
     self.defaultDatabasePath = defaultDatabasePath
+    self.record = store.load()
+    self.recents = store.loadRecents()
     refreshVaultPresence()
   }
 
-  /// Resolve the real location (opening a chosen folder's security scope for the whole session).
-  static func launch() -> VaultLocationModel {
-    VaultLocationModel(resolution: VaultLocation.resolveAtLaunch())
+  /// Resolve the real location (opening a chosen folder's security scope).
+  static func resolve(
+    store: any VaultLocationStore, checker: any FolderChecking, supportDirectory: URL,
+    defaultDatabasePath: String
+  ) -> VaultLocationModel {
+    VaultLocationModel(
+      resolution: VaultLocation.resolveAtLaunch(store: store), store: store, checker: checker,
+      supportDirectory: supportDirectory, defaultDatabasePath: defaultDatabasePath)
   }
 
   // MARK: - What the rest of the app builds on
@@ -76,8 +87,26 @@ final class VaultLocationModel {
 
   /// `nil` for the default location (the sidecar beside the vault).
   var highWaterURL: URL? {
-    if case .standard = resolution { return nil }
-    return VaultLocation.customHighWaterURL(supportDirectory: supportDirectory)
+    switch resolution {
+    case .standard: return nil
+    case .custom(let custom): return markURL(named: custom.mark)
+    case .unavailable: return markURL(named: record?.mark)
+    }
+  }
+
+  private func markURL(named name: String?) -> URL {
+    VaultLocation.markURL(named: name, supportDirectory: supportDirectory)
+  }
+
+  private func mark(of vault: RecentVault) -> HighWaterMark {
+    vault.record.map { HighWaterMark(url: markURL(named: $0.mark)) }
+      ?? HighWaterMark(sidecarFor: vault.databasePath)
+  }
+
+  var displayName: String { name(ofVaultAt: databasePath) }
+
+  func name(ofVaultAt path: String) -> String {
+    VaultLocation.displayName(databasePath: path, defaultDatabasePath: defaultDatabasePath)
   }
 
   var isUsable: Bool {
@@ -110,9 +139,12 @@ final class VaultLocationModel {
   /// Remember the vault at `databasePath`, or notice that the one remembered there is gone. Called
   /// at launch and whenever the lock state settles.
   func refreshVaultPresence() {
-    guard isUsable else { return }
+    guard isUsable, !isBusy, !needsRelaunch else { return }  // not mid-move
     if let info = VaultBackup.inspect(URL(fileURLWithPath: databasePath)) {
       store.save(knownVault: KnownVault(path: databasePath, vaultID: info.vaultID))
+      if !isCustom || record != nil {
+        remember(RecentVault(vaultID: info.vaultID, databasePath: databasePath, record: record))
+      }
       isVaultMissing = false
     } else {
       // The anti-rollback mark outlives the file, which covers a vault last used by a version
@@ -149,52 +181,109 @@ final class VaultLocationModel {
     isVaultMissing = false
   }
 
-  // MARK: - Locating
+  // MARK: - Opening another
 
-  /// Use the vault already in `folder`, where it is -- nothing is copied. A folder rather than the
-  /// file, because SQLite keeps its log beside the database and the sandbox grants only what was
-  /// picked. Ends in a relaunch, like a move. Only for when there is no vault to leave.
-  func locate(in folder: URL) {
-    guard !isBusy, !needsRelaunch, !isUsable || !VaultDatabase.vaultExists(atPath: databasePath)
-    else { return }
+  /// A vault checked and ready to become the current one (`commit`).
+  struct Opening: Equatable {
+    let vault: RecentVault
+    /// What its mark starts at: the furthest this Mac has seen this vault anywhere.
+    let seen: UInt64
+  }
+
+  /// Look at the vault in `folder`, to be used where it is -- nothing is copied. A folder rather
+  /// than the file, because SQLite keeps its log beside the database and the sandbox grants only
+  /// what was picked. Changes nothing.
+  ///
+  /// - Returns: `nil` if that is the vault already open.
+  /// - Throws: `AppError` saying why the folder won't do.
+  func opening(folder: URL) throws -> Opening? {
     if let problem = checker.problem(with: folder) {
-      step = .failed(problem.message)
-      return
+      throw AppError.locationNotAllowed(problem.message)
     }
     let scoped = folder.startAccessingSecurityScopedResource()
     defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
 
-    do {
-      let file = try Self.vaultFile(in: folder)
-      let path = VaultLocation.databasePath(inChosenFolder: folder, file: file)
-      guard let info = VaultBackup.inspect(URL(fileURLWithPath: path)) else {
-        step = .failed("That vault can't be read.")
-        return
-      }
-      let record = VaultLocationRecord(
-        bookmark: try FolderDestination.makeBookmark(for: folder),
-        path: folder.path(percentEncoded: false), file: file)
-
-      // The mark carries over only to the same vault: another vault's would read as a rollback.
-      let mark = HighWaterMark(
-        url: VaultLocation.customHighWaterURL(supportDirectory: supportDirectory))
-      var carried: UInt64 = 0
-      if let known = store.loadKnownVault(), known.vaultID == info.vaultID {
-        let old =
-          known.path == defaultDatabasePath ? HighWaterMark(sidecarFor: known.path) : mark
-        carried = try old.read()
-      }
-      try mark.write(carried)
-
-      store.save(record)
-      store.save(knownVault: KnownVault(path: path, vaultID: info.vaultID))
-      step = .movedNeedsRelaunch(
-        Moved(
-          destination: (path as NSString).abbreviatingWithTildeInPath, oldKeptAs: nil,
-          replacedKeptAs: nil))
-    } catch {
-      step = .failed((error as? AppError)?.message ?? AppError.io(error.localizedDescription).message)
+    let file = try Self.vaultFile(in: folder)
+    let path = VaultLocation.databasePath(inChosenFolder: folder, file: file)
+    if isUsable, !isVaultMissing, path == databasePath { return nil }
+    guard let info = VaultBackup.inspect(URL(fileURLWithPath: path)) else {
+      throw AppError.locationNotAllowed("That vault can't be read.")
     }
+
+    var record: VaultLocationRecord?
+    if path != defaultDatabasePath {
+      let known = recents.first { $0.databasePath == path && $0.vaultID == info.vaultID }?.record
+      record = VaultLocationRecord(
+        bookmark: try FolderDestination.makeBookmark(for: folder),
+        path: folder.path(percentEncoded: false), file: file,
+        mark: known.map(\.mark) ?? UUID().uuidString)
+    }
+    let vault = RecentVault(vaultID: info.vaultID, databasePath: path, record: record)
+    return Opening(vault: vault, seen: try seen(info.vaultID))
+  }
+
+  /// The same for an Open Recent entry, following its folder if that moved.
+  func opening(recent: RecentVault) throws -> Opening? {
+    var vault = recent
+    if let record = recent.record {
+      let (resolution, current) = VaultLocation.resolve(record)
+      guard case .custom(let custom) = resolution else {
+        throw AppError.locationNotAllowed(
+          "PassFort can't find that vault any more. Use Open Vault to find it.")
+      }
+      if let problem = checker.problem(with: custom.folder) {
+        throw AppError.locationNotAllowed(problem.message)
+      }
+      vault.record = current
+      vault.databasePath = custom.databasePath
+    } else {
+      vault.databasePath = defaultDatabasePath
+    }
+    if isUsable, !isVaultMissing, vault.databasePath == databasePath { return nil }
+    guard let info = VaultBackup.inspect(URL(fileURLWithPath: vault.databasePath)) else {
+      throw AppError.locationNotAllowed(
+        "PassFort can't find that vault any more. Use Open Vault to find it.")
+    }
+    vault.vaultID = info.vaultID
+    return Opening(vault: vault, seen: try seen(info.vaultID))
+  }
+
+  /// Point the app at `opening`. The caller has closed the current vault, and builds a new
+  /// location from the store afterwards.
+  func commit(_ opening: Opening) throws {
+    // The app's own storage keeps its sidecar mark, which is already right for it.
+    if let record = opening.vault.record {
+      let mark = HighWaterMark(url: markURL(named: record.mark))
+      try mark.write(opening.seen)
+    }
+    store.save(opening.vault.record)
+    store.save(
+      knownVault: KnownVault(path: opening.vault.databasePath, vaultID: opening.vault.vaultID))
+    remember(opening.vault)
+  }
+
+  func forgetRecents() {
+    recents = recents.filter { $0.databasePath == databasePath }
+    store.save(recents: recents)
+  }
+
+  private func remember(_ vault: RecentVault) {
+    let others = store.loadRecents().filter { !$0.sharesSlot(with: vault) }
+    recents = Array(([vault] + others).prefix(10))
+    store.save(recents: recents)
+  }
+
+  /// The highest mark held for `vaultID`, so an older copy of it opened elsewhere is still
+  /// reported as one.
+  private func seen(_ vaultID: UUID) throws -> UInt64 {
+    var marks = try store.loadRecents().filter { $0.vaultID == vaultID }.map { try mark(of: $0).read() }
+    if let known = store.loadKnownVault(), known.vaultID == vaultID {
+      let old =
+        known.path == defaultDatabasePath
+        ? HighWaterMark(sidecarFor: known.path) : HighWaterMark(url: markURL(named: record?.mark))
+      marks.append(try old.read())
+    }
+    return marks.max() ?? 0
   }
 
   /// The vault in `folder`, as a path relative to it: `vault.sqlite`, `PassFort/vault.sqlite`, or
@@ -240,7 +329,8 @@ final class VaultLocationModel {
     do {
       record = VaultLocationRecord(
         bookmark: try FolderDestination.makeBookmark(for: folder),
-        path: folder.path(percentEncoded: false))
+        path: folder.path(percentEncoded: false),
+        mark: self.record?.mark ?? UUID().uuidString)
     } catch {
       step = .failed("PassFort couldn't remember that folder: \(error.localizedDescription)")
       return
@@ -248,7 +338,7 @@ final class VaultLocationModel {
     await perform(
       to: VaultMover.Endpoint(
         databasePath: VaultLocation.databasePath(inChosenFolder: folder),
-        highWaterURL: VaultLocation.customHighWaterURL(supportDirectory: supportDirectory)),
+        highWaterURL: markURL(named: record.mark)),
       saving: record, hooks)
   }
 
@@ -273,8 +363,7 @@ final class VaultLocationModel {
       return VaultMover.Endpoint(databasePath: defaultDatabasePath, highWaterURL: nil)
     case .custom(let custom):
       return VaultMover.Endpoint(
-        databasePath: custom.databasePath,
-        highWaterURL: VaultLocation.customHighWaterURL(supportDirectory: supportDirectory))
+        databasePath: custom.databasePath, highWaterURL: markURL(named: custom.mark))
     case .unavailable:
       return nil
     }

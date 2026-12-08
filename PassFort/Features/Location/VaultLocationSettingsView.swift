@@ -89,7 +89,8 @@ struct VaultLocationSettingsView: View {
     } message: { folder in
       Text(
         "PassFort will lock, copy the vault into “\(folder.lastPathComponent)”, check the copy, and "
-          + "ask you to restart. The current vault is kept next to the old location as a safety copy.")
+          + "ask you to restart. The current vault is kept next to the old location as a safety copy. "
+          + "If the command line uses this vault, point it at the new place.")
     }
     .alert("Move the vault back?", isPresented: $confirmingDefault) {
       Button("Move Vault") { Task { await location.useDefaultLocation(.app(model, backup)) } }
@@ -97,7 +98,8 @@ struct VaultLocationSettingsView: View {
     } message: {
       Text(
         "PassFort will lock, copy the vault back into its own storage, check the copy, and ask you "
-          + "to restart. The vault in the chosen folder is kept there as a safety copy.")
+          + "to restart. The vault in the chosen folder is kept there as a safety copy. If the "
+          + "command line uses this vault, it will no longer find it.")
     }
   }
 

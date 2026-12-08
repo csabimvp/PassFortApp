@@ -6,6 +6,7 @@ import SwiftUI
 struct VaultLocationUnavailableView: View {
   @Environment(AppModel.self) private var model
   @Environment(VaultLocationModel.self) private var location
+  @Environment(Workspace.self) private var workspace
   @Environment(BackupModel.self) private var backup: BackupModel?
   @State private var confirmingDefault = false
 
@@ -26,7 +27,7 @@ struct VaultLocationUnavailableView: View {
       Divider().frame(maxWidth: 320)
       Text("Moved the vault, or done with that drive?").font(.caption).foregroundStyle(.secondary)
       HStack {
-        Button("Locate Vault…") { location.chooseAndLocate() }
+        Button("Locate Vault…") { workspace.chooseAndOpen() }
         Button("Use Default Location") { confirmingDefault = true }
       }
       .disabled(location.isBusy)

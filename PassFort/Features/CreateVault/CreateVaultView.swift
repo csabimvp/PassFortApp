@@ -6,7 +6,7 @@ import SwiftUI
 struct CreateVaultView: View {
   @Environment(AppModel.self) private var model
   /// Optional so previews that only inject `AppModel` keep working.
-  @Environment(VaultLocationModel.self) private var location: VaultLocationModel?
+  @Environment(Workspace.self) private var workspace: Workspace?
   @State private var password = ""
   @State private var confirm = ""
   @State private var withRecovery = true
@@ -49,18 +49,12 @@ struct CreateVaultView: View {
       Divider()
       Text("Already have a vault?").font(.caption).foregroundStyle(.secondary)
       HStack(spacing: 12) {
-        Button("Open Vault…") { location?.chooseAndLocate() }
+        Button("Open Vault…") { workspace?.chooseAndOpen() }
         RestoreBackupButton()
         Button("Join a Synced Vault…") { joining = true }
           .disabled(!model.syncAvailable)
       }
       .buttonStyle(.link).font(.caption)
-
-      if case .failed(let message) = location?.step {
-        Label(message, systemImage: "xmark.octagon")
-          .font(.callout).foregroundStyle(Palette.danger)
-          .fixedSize(horizontal: false, vertical: true)
-      }
     }
     .padding(32)
     .frame(width: 400)

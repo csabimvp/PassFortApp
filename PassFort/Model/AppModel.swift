@@ -73,6 +73,10 @@ final class AppModel {
   /// opened only the old header (A.8). Kept across a lock, so the Unlock screen can say so.
   private(set) var headerChangedElsewhere = false
 
+  /// The open vault's file, and the last `externalChangeToken` seen on it.
+  private var openFileNumber: Int?
+  private var changeToken: Int?
+
   /// The last vault's sync, letting go of it after a lock. Every path that opens a vault waits
   /// for it first, so the old connection is closed before the file is opened again.
   private var retiringSync: Task<Void, Never>?
@@ -396,6 +400,24 @@ final class AppModel {
     return .success(keptAt)
   }
 
+  var vaultFileExists: Bool { service.hasFile() }
+
+  /// Show what another program (the CLI) wrote to the open vault. If the file itself was replaced
+  /// -- a restore from the command line -- lock: this session still holds the old one, and anything
+  /// saved into it would be lost.
+  func refreshIfChangedElsewhere() async {
+    guard case .unlocked = state, let repo else { return }
+    guard service.fileNumber() == openFileNumber else {
+      lock()
+      return
+    }
+    guard let token = try? await repo.externalChangeToken(), token != changeToken else { return }
+    changeToken = token
+    headerChangedElsewhere = (try? await repo.headerChangedElsewhere()) ?? headerChangedElsewhere
+    await refreshSummaries()
+    writeCounter &+= 1
+  }
+
   /// Rebuild the summary index — call after a write.
   func refreshSummaries() async {
     guard let repo else { return }
@@ -664,6 +686,8 @@ final class AppModel {
   private func adoptUnlocked(_ repo: VaultRepository) async throws {
     let isNewSession = self.repo !== repo || sync == nil
     self.repo = repo
+    openFileNumber = service.fileNumber()
+    changeToken = try await repo.externalChangeToken()
     self.summaries = try await repo.summaries()
     self.autoLock?.invalidate()
     self.autoLock = AutoLock(timeout: .seconds(autoLockSeconds)) { [weak self] in self?.lock() }

@@ -130,6 +130,12 @@ public actor VaultRepository {
       .fetchOne(db)?.updatedAt
   }
 
+  /// Moves whenever another connection -- the CLI, say -- commits to this vault, and not for
+  /// this repository's own writes. A caller compares two readings (`PRAGMA data_version`).
+  public func externalChangeToken() async throws -> Int {
+    try await database.dbQueue.read { db in try Int.fetchOne(db, sql: "PRAGMA data_version") ?? 0 }
+  }
+
   /// The stored header blob -- what the caller passed to `VaultSession.open` to get
   /// here, handed back for `pf_recovery_*` (Phase 8) and re-wrap flows.
   public func header() async throws -> Data {

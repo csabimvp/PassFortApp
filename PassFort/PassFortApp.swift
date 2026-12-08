@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 @main
@@ -6,22 +7,20 @@ struct PassFortApp: App {
   /// finds one to bring forward (`LockedSettingsNotice`).
   static let mainWindowID = "main"
 
-  @State private var location: VaultLocationModel
-  @State private var model: AppModel
-  @State private var backup: BackupModel
+  @State private var workspace = Workspace()
   @State private var quickAccess = QuickAccessController()
   @State private var toasts = ToastCenter()
   @AppStorage(QuickAccessController.menuBarKey) private var showsMenuBarExtra = true
   @Environment(\.scenePhase) private var scenePhase
 
-  init() {
-    // Decided once, before anything opens the vault. The models below all take this path.
-    let location = VaultLocationModel.launch()
-    _location = State(initialValue: location)
-    _model = State(
-      initialValue: AppModel(
-        databasePath: location.databasePath, highWaterURL: location.highWaterURL))
-    _backup = State(initialValue: BackupModel(databasePath: location.databasePath))
+  private var model: AppModel { workspace.model }
+  private var location: VaultLocationModel { workspace.location }
+  private var backup: BackupModel { workspace.backup }
+
+  /// The lock state of one vault: a change across a switch is not a lock.
+  private struct LockState: Equatable {
+    let generation: Int
+    let state: AppModel.State
   }
 
   var body: some Scene {
@@ -41,19 +40,12 @@ struct PassFortApp: App {
         .environment(toasts)
         .environment(backup)
         .environment(location)
+        .environment(workspace)
         .tint(Palette.primary)
-        .onChange(of: model.state) { old, new in
-          if BackupModel.isLock(from: old, to: new) { Task { await backup.vaultDidLock() } }
-          // Not mid-swap, while the files are being moved about.
-          if new != .unlocking { location.refreshVaultPresence() }
-        }
-        .onChange(of: scenePhase) { _, phase in
-          if phase == .background { model.lock() }
-        }
-        .sheet(isPresented: $model.showingGenerator) {
+        .sheet(isPresented: bound(\.showingGenerator)) {
           PasswordGeneratorView().tint(Palette.primary)
         }
-        .sheet(item: $model.vaultSheet) { sheet in
+        .sheet(item: bound(\.vaultSheet)) { sheet in
           Group {
             switch sheet {
             case .newVault: NewVaultView()
@@ -65,10 +57,35 @@ struct PassFortApp: App {
           .tint(Palette.primary)
         }
         .modifier(AdoptOpenWindow(controller: quickAccess))
+        .id(workspace.generation)
+        .alert(
+          "Couldn't open that vault",
+          isPresented: Binding(
+            get: { workspace.openError != nil }, set: { if !$0 { workspace.openError = nil } })
+        ) {
+          Button("OK") {}
+        } message: {
+          Text(workspace.openError ?? "")
+        }
+        .onChange(of: LockState(generation: workspace.generation, state: model.state)) { old, new in
+          if old.generation == new.generation, BackupModel.isLock(from: old.state, to: new.state) {
+            Task { await backup.vaultDidLock() }
+          }
+          // Not mid-swap, while the files are being moved about.
+          if new.state != .unlocking { location.refreshVaultPresence() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+          if phase == .background { model.lock() }
+        }
+        .onReceive(
+          NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+        ) { _ in
+          Task { await workspace.refresh() }
+        }
     }
     .defaultSize(width: 1240, height: 720)
     .commands {
-      VaultFileCommands(model: model, location: location)
+      VaultFileCommands(workspace: workspace)
       AccountCommands()
       CommandMenu("Tools") {
         Button("Generate Password…") { model.showingGenerator = true }
@@ -87,6 +104,7 @@ struct PassFortApp: App {
         .environment(model)
         .environment(quickAccess)
         .tint(Palette.primary)
+        .id(workspace.generation)
     }
     .windowResizability(.contentSize)
     .windowStyle(.hiddenTitleBar)
@@ -98,6 +116,7 @@ struct PassFortApp: App {
         .environment(quickAccess)
         .tint(Palette.primary)
         .modifier(AdoptOpenWindow(controller: quickAccess))
+        .id(workspace.generation)
     }
     .menuBarExtraStyle(.window)
 
@@ -118,8 +137,14 @@ struct PassFortApp: App {
           .tint(Palette.primary)
           .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
       }
+      .id(workspace.generation)
       .toastHost()
     }
+  }
+
+  /// A binding into whichever `AppModel` is current.
+  private func bound<Value>(_ path: ReferenceWritableKeyPath<AppModel, Value>) -> Binding<Value> {
+    Binding(get: { workspace.model[keyPath: path] }, set: { workspace.model[keyPath: path] = $0 })
   }
 }
 
