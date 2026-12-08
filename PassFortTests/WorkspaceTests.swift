@@ -80,7 +80,11 @@ struct WorkspaceTests {
   }
 
   private func makeFixture() throws -> Fixture {
-    let root = FileManager.default.temporaryDirectory
+    // Unsandboxed, as on CI, the temp folder is under /var, a link to /private/var, and a bookmark
+    // comes back with the real path: start from that one so paths compare.
+    let temp = FileManager.default.temporaryDirectory
+    let real = try #require(temp.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath)
+    let root = URL(filePath: real, directoryHint: .isDirectory)
       .appending(path: "pf-ws-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     return Fixture(
