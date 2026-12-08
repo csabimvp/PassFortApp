@@ -120,7 +120,8 @@ struct Init: AsyncParsableCommand {
     let vault = VaultPackage.newDatabasePath(self.vault)
     if force { Files.removeVault(at: vault) }
     guard !FileManager.default.fileExists(atPath: vault) else {
-      throw CLIError("\(VaultPackage.displayPath(vault)) already exists (pass --force to replace it)")
+      throw CLIError(
+        "\(VaultPackage.displayPath(vault)) already exists (pass --force to replace it)")
     }
     let password = try Password.promptConfirmed()
 
@@ -136,7 +137,9 @@ struct Init: AsyncParsableCommand {
         databasePath: vault, password: password, params: params, deviceID: try CLIDevice.id())
     }
     let extra = recovery ? ", + recovery key" : ""
-    print("created \(VaultPackage.displayPath(vault)) (\(params.memoryKiB / 1024) MiB Argon2id\(extra))")
+    print(
+      "created \(VaultPackage.displayPath(vault)) (\(params.memoryKiB / 1024) MiB Argon2id\(extra))"
+    )
     let before = config
     let registered = config.registerNew(at: vault, as: name)
     if config != before { try config.save() }
@@ -638,7 +641,9 @@ struct ImportVault: AsyncParsableCommand {
     } catch VaultImport.Failure.notAVault {
       throw CLIError("\(source) is not a PassFort vault (no header row)")
     } catch VaultImport.Failure.sameVault {
-      throw CLIError("\(source) is \(VaultPackage.displayPath(vault)) itself, or a copy of it -- nothing to import")
+      throw CLIError(
+        "\(source) is \(VaultPackage.displayPath(vault)) itself, or a copy of it -- nothing to import"
+      )
     } catch VaultImport.Failure.unsupportedSchema {
       throw CLIError(
         """
@@ -797,8 +802,13 @@ struct Restore: AsyncParsableCommand {
       let aside = try VaultBackup.restore(
         from: URL(fileURLWithPath: backup), toDatabasePath: vault,
         allowDifferentVault: allowDifferentVault)
-      if let aside { print("previous vault kept at: \(VaultPackage.displayPath(aside.path(percentEncoded: false)))") }
-      print("restored. Next: passfort-cli verify --vault \(VaultPackage.displayPath(vault)) --accept-restore")
+      if let aside {
+        print(
+          "previous vault kept at: \(VaultPackage.displayPath(aside.path(percentEncoded: false)))")
+      }
+      print(
+        "restored. Next: passfort-cli verify --vault \(VaultPackage.displayPath(vault)) --accept-restore"
+      )
     } catch VaultBackup.Failure.differentVault {
       throw CLIError(
         "the backup belongs to a different vault than \(VaultPackage.displayPath(vault)) -- pass --allow-different-vault if that is intended"

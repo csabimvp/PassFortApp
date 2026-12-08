@@ -53,7 +53,9 @@ enum VaultCLI {
     _ path: String, prompt message: String = "Vault password: "
   ) async throws -> VaultRepository {
     guard FileManager.default.fileExists(atPath: path) else {
-      throw CLIError("no vault at \(VaultPackage.displayPath(path)) -- create one with `passfort-cli init \(VaultPackage.displayPath(path))`")
+      throw CLIError(
+        "no vault at \(VaultPackage.displayPath(path)) -- create one with `passfort-cli init \(VaultPackage.displayPath(path))`"
+      )
     }
     let password = try Password.prompt(message)
     do {

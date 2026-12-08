@@ -192,6 +192,7 @@ public enum VaultPackage {
     let paths =
       ["", "-wal", "-shm", ".hw"].map { databasePath + $0 }
       + [folder.appending(path: ".metadata_never_index").path(percentEncoded: false)]
-    return paths.filter { FileManager.default.fileExists(atPath: $0) }.map(URL.init(fileURLWithPath:))
+    return paths.filter { FileManager.default.fileExists(atPath: $0) }.map(
+      URL.init(fileURLWithPath:))
   }
 }

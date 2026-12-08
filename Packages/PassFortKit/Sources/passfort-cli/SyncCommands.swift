@@ -300,7 +300,8 @@ enum SyncCLI {
   ) {
     let repo = try await VaultCLI.open(path)
     guard let state = try await repo.syncState() else {
-      throw CLIError("sync is off for \(VaultPackage.displayPath(path)) -- `sync enable` or `sync join` first")
+      throw CLIError(
+        "sync is off for \(VaultPackage.displayPath(path)) -- `sync enable` or `sync join` first")
     }
     return (repo, state)
   }

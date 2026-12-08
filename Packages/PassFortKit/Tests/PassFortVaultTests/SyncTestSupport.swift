@@ -127,7 +127,8 @@ struct SyncWorld {
     _ = try await VaultRepository.open(
       database: database,
       session: try VaultSession.open(header: header ?? Data(), password: password ?? self.password),
-      header: header ?? Data(), deviceID: device.id, highWater: HighWaterMark(sidecarFor: device.path))
+      header: header ?? Data(), deviceID: device.id,
+      highWater: HighWaterMark(sidecarFor: device.path))
   }
 
   /// Every conflict copy of `id` on `device`.
