@@ -66,7 +66,7 @@ struct UnlockView: View {
         .textFieldStyle(.roundedBorder)
         .focused($passwordFocused)
         .onAppear { passwordFocused = true }
-        .keyframeAnimator(initialValue: 0, trigger: wrongAttempts) { field, offset in
+        .keyframeAnimator(initialValue: 0, trigger: wrongAttempts) { [reduceMotion] field, offset in
           field.offset(x: reduceMotion ? 0 : offset)
         } keyframes: { _ in
           LinearKeyframe(-10, duration: 0.06)
