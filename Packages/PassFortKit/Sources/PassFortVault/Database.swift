@@ -12,6 +12,9 @@ public struct VaultDatabase: Sendable {
     try Self.prepareDirectory(for: path)
 
     var config = Configuration()
+    // The app and the CLI may hold the same file: wait for the other's commit instead of failing
+    // at once. A write that lost the race is still refused by `VaultRepository` (`staleWrite`).
+    config.busyMode = .timeout(5)
     config.prepareDatabase { db in
       // WAL: a crash mid-write leaves the main file intact; readers never block
       // a writer. FULL: fsync at every commit, so a returned write survives a
@@ -78,16 +81,31 @@ extension VaultDatabase {
     }
   }
 
-  /// Does an initialised vault (a §5.3 header row) already exist at `path`? Opens
-  /// the file **read-only** and runs one query — it never creates the schema, so
-  /// a non-vault file at this path is left untouched. Backs the M3 first-run
-  /// check (`Vault.exists`).
+  /// Does an initialised vault (a §5.3 header row) already exist at `path`? Runs
+  /// one query — it never creates the schema, so a non-vault file at this path is
+  /// left untouched. Backs the M3 first-run check (`Vault.exists`).
   public static func vaultExists(atPath path: String) -> Bool {
-    guard FileManager.default.fileExists(atPath: path) else { return false }
-    var config = Configuration()
-    config.readonly = true
-    guard let queue = try? DatabaseQueue(path: path, configuration: config) else { return false }
+    guard let queue = openForInspection(atPath: path) else { return false }
     return (try? queue.read { db in try VaultMeta.read(db, .header) != nil }) ?? false
+  }
+
+  /// A connection for looking at an existing file without migrating it: read-only when SQLite
+  /// allows it. A WAL-mode database with no `-shm` beside it -- a vault file copied or moved on
+  /// its own, or closed by a build of SQLite that removes the log -- can't be opened read-only,
+  /// so that one case opens read-write. `nil` if there is no readable database at `path`; a
+  /// missing file is never created.
+  static func openForInspection(atPath path: String) -> DatabaseQueue? {
+    guard FileManager.default.fileExists(atPath: path) else { return nil }
+    for readonly in [true, false] {
+      var config = Configuration()
+      config.readonly = readonly
+      config.busyMode = .timeout(5)
+      guard let queue = try? DatabaseQueue(path: path, configuration: config),
+        (try? queue.read { db in try Int.fetchOne(db, sql: "PRAGMA schema_version") }) != nil
+      else { continue }
+      return queue
+    }
+    return nil
   }
 
   private static func restrictPermissions(path: String) throws {

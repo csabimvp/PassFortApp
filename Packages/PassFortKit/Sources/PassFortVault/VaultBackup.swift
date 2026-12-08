@@ -75,17 +75,14 @@ public enum VaultBackup {
 
   // MARK: - Inspect
 
-  /// A cheap structural check, no password: opens read-only, runs `quick_check`, and requires
-  /// the §5.3 header and the manifest row. `nil` means "not a usable PassFort vault".
+  /// A cheap structural check, no password: opens without migrating, runs `quick_check`, and
+  /// requires the §5.3 header and the manifest row. `nil` means "not a usable PassFort vault".
   ///
   /// This proves the file is a vault, not that it is *the* vault -- the manifest MAC and the
   /// header are only verified by an unlock.
   public static func inspect(_ url: URL) -> Info? {
     let path = url.path(percentEncoded: false)
-    guard FileManager.default.fileExists(atPath: path) else { return nil }
-    var config = Configuration()
-    config.readonly = true
-    guard let queue = try? DatabaseQueue(path: path, configuration: config) else { return nil }
+    guard let queue = VaultDatabase.openForInspection(atPath: path) else { return nil }
     return try? queue.read { db in
       guard try String.fetchOne(db, sql: "PRAGMA quick_check") == "ok" else { return nil }
       return try readInfo(db)
