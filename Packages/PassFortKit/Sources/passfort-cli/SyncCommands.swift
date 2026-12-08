@@ -48,7 +48,7 @@ struct SyncEnable: AsyncParsableCommand {
     let repo = try await VaultCLI.open(vault)
     if let state = try await repo.syncState() {
       throw CLIError(
-        "\(vault) already syncs to \(state.endpoint) as \(SyncCLI.id(state.vaultID)) -- `sync disable` first"
+        "\(VaultPackage.displayPath(vault)) already syncs to \(state.endpoint) as \(SyncCLI.id(state.vaultID)) -- `sync disable` first"
       )
     }
     let secret =
@@ -90,8 +90,9 @@ struct SyncJoin: AsyncParsableCommand {
     let api = try SyncCLI.api(endpoint, pins: pinOptions.pins)
     var config = try CLIConfig.load()
     if let name { try config.checkAvailable(name) }
+    let vault = VaultPackage.newDatabasePath(self.vault)
     guard !FileManager.default.fileExists(atPath: vault) else {
-      throw CLIError("\(vault) already exists -- join into a new file")
+      throw CLIError("\(VaultPackage.displayPath(vault)) already exists -- join into a new file")
     }
 
     let password = try Password.prompt("Vault password (the synced vault's): ")
@@ -105,7 +106,7 @@ struct SyncJoin: AsyncParsableCommand {
     } catch PassFortError.authFailed {
       throw CLIError("AuthFailed -- wrong password, or the server's header is not genuine")
     }
-    print("joined \(SyncCLI.id(vaultID)) into \(vault)")
+    print("joined \(SyncCLI.id(vaultID)) into \(VaultPackage.displayPath(vault))")
     let before = config
     let registered = config.registerNew(at: vault, as: name)
     if config != before { try config.save() }
@@ -247,7 +248,7 @@ struct SyncDisable: AsyncParsableCommand {
       print("server copy deleted")
     }
     try await repo.disableSync()
-    print("sync disabled for \(vault) -- its records are unchanged")
+    print("sync disabled for \(VaultPackage.displayPath(vault)) -- its records are unchanged")
   }
 }
 
@@ -299,7 +300,7 @@ enum SyncCLI {
   ) {
     let repo = try await VaultCLI.open(path)
     guard let state = try await repo.syncState() else {
-      throw CLIError("sync is off for \(path) -- `sync enable` or `sync join` first")
+      throw CLIError("sync is off for \(VaultPackage.displayPath(path)) -- `sync enable` or `sync join` first")
     }
     return (repo, state)
   }

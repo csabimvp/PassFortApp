@@ -42,20 +42,22 @@ final class AppModel {
   /// Whether the import-from-another-vault sheet is up (Tools menu, or the empty vault's button).
   var showingVaultImport = false
 
-  /// The File-menu sheets that put another vault in this one's place.
+  /// The File-menu sheets that make another vault.
   enum VaultSheet: String, Identifiable {
-    case newVault, openVault, joinVault
+    case newVault, joinVault
     var id: String { rawValue }
   }
-  /// Which of them is up. The vault window's root presents it, not the vault list, so the swap
-  /// switching the screen underneath (to the Unlock spinner, then a recovery key) doesn't close it.
-  /// Deliberately left alone by `lock()`: the swap locks the vault itself, mid-flow.
+  /// Which of them is up. The vault window's root presents it, not the vault list.
   var vaultSheet: VaultSheet?
   /// File ▸ Restore from Backup…, or the Unlock / Create screens' link: opens the backup picker
   /// (`RestoreBackupFlow`, on the vault window's root).
   var showingRestore = false
 
-  private let service: VaultService
+  @ObservationIgnored private var service: VaultService
+  /// Set by the `Workspace`: where this vault goes as a package (`nil` if it is one already).
+  @ObservationIgnored var planPackage: ((_ name: String?) -> PackagePlan?)?
+  /// Called once the vault is in its package, so everything else follows it there.
+  @ObservationIgnored var didMoveToPackage: ((_ notice: String?) -> Void)?
   /// Pasteboards other than `.general` that `copy` wrote to (tests pass their own), so `lock`
   /// clears those too -- and only those, never another model's.
   private var copyBoards: [NSPasteboard] = []
@@ -87,13 +89,16 @@ final class AppModel {
   private let device: DeviceIdentity?
   /// Opens a website in the default browser (`openAndFill`); tests pass a recorder instead.
   private let openURL: (URL) -> Void
+  private let trash: Trash
 
   init(
     databasePath: String = VaultDatabase.defaultPath, highWaterURL: URL? = nil,
     syncAPI: @escaping SyncController.MakeAPI = SyncTransport.api,
     device: DeviceIdentity? = VaultService.storedDevice,
-    openURL: @escaping (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
+    openURL: @escaping (URL) -> Void = { _ = NSWorkspace.shared.open($0) },
+    trash: @escaping Trash = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
   ) {
+    self.trash = trash
     self.service = VaultService(
       databasePath: databasePath, highWaterURL: highWaterURL,
       deviceID: device?.id ?? VaultService.deviceID)
@@ -118,12 +123,52 @@ final class AppModel {
     state = .unlocking
     await retireSync()
     do {
-      try await adoptUnlocked(service.unlock(password: password))
+      var repo = try await service.unlock(password: password)
+      if let plan = planPackage?(nil), let packaged = await packagedCopy(plan, password: password) {
+        weak let old = repo
+        repo = packaged.repo  // lets go of the old file
+        await Task.yield()
+        let source = service.databasePath
+        service = packaged.service
+        plan.commit()
+        let name = plan.package.deletingPathExtension().lastPathComponent
+        var notice = "Your vault is now “\(name)”, a single item called \(plan.package.lastPathComponent). "
+        notice +=
+          old == nil
+          ? PackagePlan.discardBareVault(at: source, name: name, trash: trash)
+          : "The old files are still beside it. PassFort no longer uses them."
+        didMoveToPackage?(notice)
+      }
+      try await adoptUnlocked(repo)
     } catch let error as AppError {
       state = .locked(error)
     } catch {
       state = .locked(.io(String(describing: error)))
     }
+  }
+
+  /// Copy the open bare vault into `plan`'s package and unlock the copy, which verifies it. `nil`
+  /// leaves everything as it was: the vault is used where it is and tried again next time.
+  private func packagedCopy(
+    _ plan: PackagePlan, password: Data
+  ) async -> (service: VaultService, repo: VaultRepository)? {
+    let source = service.databasePath
+    let package = plan.package
+    guard
+      let info = try? await Task.detached(
+        priority: .userInitiated,
+        operation: { try VaultPackage.copy(databasePath: source, to: package) }
+      ).value
+    else { return nil }  // `copy` cleans up after itself
+    let next = service.moved(to: plan.databasePath, highWaterURL: plan.highWaterURL)
+    if let repo = try? await next.unlock(password: password),
+      // Nothing wrote to the original meanwhile (the CLI, say).
+      VaultBackup.inspect(URL(fileURLWithPath: source))?.manifestMAC == info.manifestMAC
+    {
+      return (next, repo)
+    }
+    try? FileManager.default.removeItem(at: package)
+    return nil
   }
 
   /// The GUI's `verify --accept-restore`: clear the anti-rollback mark, then retry.
@@ -132,20 +177,36 @@ final class AppModel {
     await unlock(password: password)
   }
 
-  /// First run: calibrate (off-main), create the vault, then either show the
+  /// First run: calibrate (off-main), create the vault as `name`, then either show the
   /// recovery key once or go straight to `.unlocked`. Returns the error on
   /// failure (state stays `.needsVault`); `nil` on success.
   @discardableResult
-  func createVault(password: Data, recovery: Bool) async -> AppError? {
+  func createVault(password: Data, recovery: Bool, name: String? = nil) async -> AppError? {
     guard case .needsVault = state else { return nil }
     await retireSync()
     do {
-      let service = self.service
+      let plan = planPackage?(name)
+      let service =
+        plan.map { self.service.moved(to: $0.databasePath, highWaterURL: $0.highWaterURL) }
+        ?? self.service
       let params = try await Task.detached(priority: .userInitiated) {
         try service.calibrate()
       }.value
-      let (repo, key) = try await service.createVault(
-        password: password, params: params, recovery: recovery)
+      let repo: VaultRepository
+      let key: RecoveryKey?
+      do {
+        (repo, key) = try await service.createVault(
+          password: password, params: params, recovery: recovery)
+      } catch {
+        if let plan { try? FileManager.default.removeItem(at: plan.package) }
+        throw error
+      }
+      if let plan {
+        VaultPackage.markAsPackage(plan.package)
+        self.service = service
+        plan.commit()
+        didMoveToPackage?(nil)
+      }
       if let key {
         stagedRepo = repo
         state = .showingRecoveryKey(key)
@@ -251,155 +312,6 @@ final class AppModel {
     }
   }
 
-  /// What replacing the vault needs from the rest of the app (the shape of `RestoreModel.Hooks`):
-  /// no backup may read the vault's files while they are swapped.
-  struct ReplaceVaultHooks {
-    /// Called once the checks pass. Returns a reason to refuse (a backup is mid-run), or `nil` to
-    /// go ahead.
-    var begin: () -> String?
-    /// Called last whenever `begin` went ahead, success or not.
-    var end: () -> Void
-  }
-
-  /// File ▸ New Vault: check the current password, set the open vault's files
-  /// aside (kept, never deleted), and create an empty vault in their place -- then show its
-  /// recovery key once, or go straight to `.unlocked`, as on first run. Both Argon2id passes run
-  /// before anything is touched.
-  ///
-  /// - Returns: the path the old vault was kept at, or why nothing changed.
-  func startNewVault(
-    current: Data, password: Data, recovery: Bool, _ hooks: ReplaceVaultHooks? = nil
-  ) async -> Result<String, AppError> {
-    let header: Data
-    do {
-      // Scoped so no strong reference to the open vault outlives this block (see `replaceVault`).
-      guard case .unlocked = state, let repo else { return .failure(.io("The vault is locked.")) }
-      header = try await repo.header()
-    } catch {
-      return .failure(VaultService.map(error))
-    }
-
-    let service = self.service
-    let calibration = Task.detached(priority: .userInitiated) {
-      try service.verifyPassword(current, header: header)
-      return try service.calibrate()
-    }
-    do {
-      _ = try await calibration.value
-    } catch let error as AppError {
-      return .failure(error)
-    } catch {
-      return .failure(VaultService.map(error))
-    }
-
-    return await replaceVault(label: "pre-new", hooks) {
-      try await service.createVault(
-        password: password, params: calibration.value, recovery: recovery)
-    }
-  }
-
-  /// File ▸ Open Vault: make the vault in `file` the live one. The file is copied, and
-  /// the copy unlocked with `password` -- which also verifies its manifest -- before anything is
-  /// swapped; then the open vault's files are set aside (kept, never deleted) and the copy takes
-  /// their place. `file` itself is not changed.
-  ///
-  /// A copy of the open vault is refused: going back to an earlier copy is a restore, where the
-  /// anti-rollback prompt belongs.
-  ///
-  /// - Returns: the path the old vault was kept at, or why nothing changed.
-  func loadVault(
-    from file: URL, password: Data, _ hooks: ReplaceVaultHooks? = nil
-  ) async -> Result<String, AppError> {
-    guard case .unlocked = state else { return .failure(.io("The vault is locked.")) }
-    let service = self.service
-    let staged: URL
-    do {
-      staged = try service.stageVault(from: file)
-    } catch {
-      return .failure(error as? AppError ?? .io(error.localizedDescription))
-    }
-    defer { service.discardStaged(staged) }
-
-    let notAVault = AppError.loadRefused("That file isn't a PassFort vault.")
-    do {
-      try await service.checkVault(at: staged, password: password)
-    } catch AppError.notAVault {
-      return .failure(notAVault)
-    } catch {
-      return .failure(error as? AppError ?? VaultService.map(error))
-    }
-    guard let info = VaultBackup.inspect(staged) else { return .failure(notAVault) }
-    if VaultBackup.inspect(URL(fileURLWithPath: service.databasePath))?.vaultID == info.vaultID {
-      return .failure(
-        .loadRefused(
-          "That's this vault, or a copy of it. To go back to an earlier copy, use Restore from "
-            + "Backup."))
-    }
-
-    return await replaceVault(label: "pre-load", hooks) {
-      try service.install(staged, version: info.vaultVersion)
-      return (try await service.unlock(password: password), nil)
-    }
-  }
-
-  /// The swap both of those end in: release the open vault, set its files aside as
-  /// `vault.sqlite.<label>-<time>`, and `install` another vault in their place. If `install`
-  /// fails, the old files go back, so the old vault is never left hidden. Then show the new
-  /// vault's recovery key once, or go straight to `.unlocked`.
-  private func replaceVault(
-    label: String, _ hooks: ReplaceVaultHooks?,
-    install: () async throws -> (repo: VaultRepository, recoveryKey: RecoveryKey?)
-  ) async -> Result<String, AppError> {
-    // The checks before this took a second or more: the vault may have auto-locked meanwhile.
-    guard case .unlocked = state else {
-      return .failure(.io("The vault locked. Unlock it and try again."))
-    }
-    let hooks = hooks ?? ReplaceVaultHooks(begin: { nil }, end: {})  // nil: nothing to pause
-    if let reason = hooks.begin() { return .failure(.notNow(reason)) }
-    defer { hooks.end() }
-
-    weak let released = repo
-    await lockAndRelease()  // a sync run in flight holds the vault open
-    // A spinner on the Unlock screen, and no unlock attempt while the files move.
-    state = .unlocking
-    await Task.yield()  // let the released vault's connection close before its files move
-    // A connection still open on the old file would write its log beside the new vault.
-    guard released == nil else {
-      state = .locked()
-      return .failure(.notNow("PassFort is still finishing with the vault. Try again in a moment."))
-    }
-
-    let aside: VaultService.SetAside
-    let installed: (repo: VaultRepository, recoveryKey: RecoveryKey?)
-    do {
-      aside = try service.setAside(label: label)
-    } catch {
-      state = .locked()
-      return .failure(error as? AppError ?? .io(error.localizedDescription))
-    }
-    do {
-      installed = try await install()
-    } catch {
-      service.putBack(aside)
-      state = .locked()
-      return .failure(error as? AppError ?? .io(String(describing: error)))
-    }
-
-    let keptAt = aside.kept.path(percentEncoded: false)
-    if let key = installed.recoveryKey {
-      stagedRepo = installed.repo
-      state = .showingRecoveryKey(key)
-    } else {
-      do {
-        try await adoptUnlocked(installed.repo)
-      } catch {
-        // The new vault is in place; unlocking it retries.
-        state = .locked(.io(String(describing: error)))
-      }
-    }
-    return .success(keptAt)
-  }
-
   var vaultFileExists: Bool { service.hasFile() }
 
   /// Show what another program (the CLI) wrote to the open vault. If the file itself was replaced
@@ -426,7 +338,7 @@ final class AppModel {
 
   // MARK: - Sync
 
-  /// First run (`.needsVault`): join a vault another device put on the sync server (A.11
+  /// On a path with no vault (`.needsVault`): join a vault another device put on the sync server (A.11
   /// `join`) -- fetch its header, unlock it with `password`, build this Mac's vault on it, and
   /// let the first sync download every record. Returns why not, or `nil` on success.
   @discardableResult
@@ -440,29 +352,6 @@ final class AppModel {
       return nil
     } catch {
       return Self.joinFailure(error)
-    }
-  }
-
-  /// File ▸ Join Synced Vault: as `joinVault`, in place of the open vault, whose
-  /// files are set aside and kept -- they come back if the join fails. Each vault keeps its own
-  /// sync settings in its file, so loading the old one again later resumes its sync.
-  ///
-  /// - Returns: the path the old vault was kept at, or why nothing changed.
-  func joinVaultInPlace(
-    endpoint: URL, vaultID: UUID, password: Data, _ hooks: ReplaceVaultHooks? = nil
-  ) async -> Result<String, AppError> {
-    let api: any SyncAPI
-    do {
-      api = try joinAPI(endpoint)  // refused before anything moves
-    } catch {
-      return .failure(Self.joinFailure(error))
-    }
-    return await replaceVault(label: "pre-join", hooks) {
-      do {
-        return (try await join(api, endpoint: endpoint, vaultID: vaultID, password: password), nil)
-      } catch {
-        throw Self.joinFailure(error)
-      }
     }
   }
 
@@ -550,6 +439,16 @@ final class AppModel {
       return .failure(error)
     } catch {
       return .failure(.io(String(describing: error)))
+    }
+  }
+
+  /// Which of the plan's accounts are already here, and how closely.
+  func importMatches(_ plan: ImportPlan) async -> Result<[Int: ImportMatch], AppError> {
+    guard let repo else { return .failure(.io("The vault is locked.")) }
+    do {
+      return .success(try await plan.matches(in: repo))
+    } catch {
+      return .failure(VaultService.map(error))
     }
   }
 

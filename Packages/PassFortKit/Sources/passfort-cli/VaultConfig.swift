@@ -77,6 +77,21 @@ struct CLIConfig: Codable, Equatable {
     vaults[reference] ?? Self.absolute(reference)
   }
 
+  /// The database a command opens: `resolve`, then into a `.pfvault` package, or after a vault the
+  /// app has since made into one.
+  func database(_ flag: String?, environment: [String: String]) throws -> String {
+    let named = try resolve(flag, environment: environment)
+    let found = VaultPackage.resolve(named)
+    // A renamed package was followed: say which vault this is.
+    if (VaultPackage.displayPath(named) as NSString).pathExtension == VaultPackage.fileExtension,
+      !FileManager.default.fileExists(atPath: named),
+      VaultPackage.displayPath(found) != VaultPackage.displayPath(named)
+    {
+      FileHandle.standardError.write(Data("using \(VaultPackage.displayPath(found))\n".utf8))
+    }
+    return found
+  }
+
   /// The vault a command acts on: `--vault`, else `PASSFORT_VAULT`, else the default vault.
   func resolve(_ flag: String?, environment: [String: String]) throws -> String {
     if let flag, !flag.isEmpty { return path(for: flag) }
@@ -94,7 +109,9 @@ struct CLIConfig: Codable, Equatable {
   /// `path` made absolute against the working directory, with a leading `~` expanded.
   static func absolute(_ path: String) -> String {
     let expanded = NSString(string: path).expandingTildeInPath
-    return URL(fileURLWithPath: expanded).standardizedFileURL.path(percentEncoded: false)
+    let full = URL(fileURLWithPath: expanded).standardizedFileURL.path(percentEncoded: false)
+    // A package is a directory, which gets a trailing slash.
+    return full.count > 1 && full.hasSuffix("/") ? String(full.dropLast()) : full
   }
 
   // MARK: Registering
@@ -123,7 +140,9 @@ struct CLIConfig: Codable, Equatable {
   /// when there is no default vault yet, under the file's name. The first vault remembered
   /// becomes the default. Returns a line saying what happened.
   mutating func registerNew(at path: String, as name: String?) -> String {
-    let path = Self.absolute(path)
+    var path = Self.absolute(path)
+    // A package is remembered as the one item it is, and by its own name.
+    if let package = VaultPackage.package(ofDatabase: path) { path = package.path }
     let stem = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
     let candidate = name ?? (defaultVault == nil ? stem : nil)
     guard let chosen = candidate, (try? checkAvailable(chosen)) != nil else {
@@ -157,7 +176,7 @@ struct VaultOption: ParsableArguments {
 
   /// The path of the vault this command acts on.
   func path() throws -> String {
-    try CLIConfig.load().resolve(vault, environment: ProcessInfo.processInfo.environment)
+    try CLIConfig.load().database(vault, environment: ProcessInfo.processInfo.environment)
   }
 }
 
@@ -193,7 +212,8 @@ struct VaultList: AsyncParsableCommand {
       let isDefault = name == config.defaultVault
       let mark = isDefault ? style.green("*") : " "
       let missing =
-        FileManager.default.fileExists(atPath: path) ? "" : "  " + style.red("(missing)")
+        FileManager.default.fileExists(atPath: VaultPackage.resolve(path))
+        ? "" : "  " + style.red("(missing)")
       let padded = name.padding(toLength: width, withPad: " ", startingAt: 0)
       print("\(mark) \(isDefault ? style.bold(padded) : padded)  \(style.dim(path))\(missing)")
     }
@@ -214,12 +234,18 @@ struct VaultAdd: AsyncParsableCommand {
   @Argument(help: "Path to the vault file.", completion: .file()) var path: String
   @Flag(name: .customLong("default"), help: "Also make it the default vault.") var makeDefault =
     false
+  @Flag(help: "Point the name here even if it already names another path.") var replace = false
 
   func run() async throws {
     var config = try CLIConfig.load()
-    try config.checkAvailable(name)
+    if replace { try CLIConfig.validate(name: name) } else { try config.checkAvailable(name) }
     let absolute = CLIConfig.absolute(path)
-    guard Vault.exists(databasePath: absolute) else {
+    // As typed: remembering a path must not follow a rename to some other vault.
+    let database =
+      (absolute as NSString).pathExtension == VaultPackage.fileExtension
+      ? VaultPackage.databasePath(in: URL(fileURLWithPath: absolute))
+      : VaultPackage.resolve(absolute)
+    guard Vault.exists(databasePath: database) else {
       throw CLIError("\(absolute) is not a PassFort vault")
     }
     config.vaults[name] = absolute

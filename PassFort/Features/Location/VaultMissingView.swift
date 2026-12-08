@@ -12,8 +12,7 @@ struct VaultMissingView: View {
     VStack(spacing: 14) {
       Image(systemName: "questionmark.folder")
         .font(.largeTitle).foregroundStyle(.secondary)
-      Text("Your vault isn't where it was").font(.title2).bold()
-      Text("PassFort can't find a vault at:")
+      Text("Vault not found").font(.title2).bold()
       Text(location.displayPath)
         .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
         .textSelection(.enabled)
@@ -33,7 +32,7 @@ struct VaultMissingView: View {
           location.refreshVaultPresence()
           model.reloadAfterRestore()
         }
-        Button("Locate Vault…") { workspace.chooseAndOpen() }
+        Button("Open Vault…") { workspace.chooseAndOpen() }
           .keyboardShortcut(.defaultAction)
       }
 
@@ -45,19 +44,17 @@ struct VaultMissingView: View {
       Divider().frame(maxWidth: 320)
       HStack {
         RestoreBackupButton()
-        Button("Create a New Vault…") { confirmingNew = true }
+        Button("New Vault Here…") { confirmingNew = true }
       }
       .buttonStyle(.link).font(.caption)
     }
     .padding(40)
     .frame(maxWidth: 460)
-    .alert("Create a new vault?", isPresented: $confirmingNew) {
+    .alert("New vault here?", isPresented: $confirmingNew) {
       Button("Continue") { location.startOver() }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text(
-        "A new, empty vault will be made at \(location.displayPath). Your old vault isn't "
-          + "touched, wherever it is now.")
+      Text("An empty vault at \(location.displayPath).")
     }
   }
 }

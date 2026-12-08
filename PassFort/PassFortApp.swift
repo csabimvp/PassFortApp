@@ -26,9 +26,7 @@ struct PassFortApp: App {
   var body: some Scene {
     WindowGroup(id: Self.mainWindowID) {
       Group {
-        if location.needsRelaunch {
-          RelaunchRequiredView()
-        } else if !location.isUsable {
+        if !location.isUsable {
           VaultLocationUnavailableView()
         } else {
           RootView()
@@ -49,11 +47,10 @@ struct PassFortApp: App {
           Group {
             switch sheet {
             case .newVault: NewVaultView()
-            case .openVault: LoadVaultView()
-            case .joinVault: JoinVaultView(mode: .replacingVault)
+            case .joinVault: JoinVaultView()
             }
           }
-          .environment(model).environment(backup).environment(location)
+          .environment(model).environment(workspace)
           .tint(Palette.primary)
         }
         .modifier(AdoptOpenWindow(controller: quickAccess))
@@ -67,6 +64,16 @@ struct PassFortApp: App {
         } message: {
           Text(workspace.openError ?? "")
         }
+        .alert(
+          "Vault",
+          isPresented: Binding(
+            get: { workspace.notice != nil }, set: { if !$0 { workspace.notice = nil } })
+        ) {
+          Button("OK") {}
+        } message: {
+          Text(workspace.notice ?? "")
+        }
+        .modifier(RenameVaultPrompt(workspace: workspace))
         .onChange(of: LockState(generation: workspace.generation, state: model.state)) { old, new in
           if old.generation == new.generation, BackupModel.isLock(from: old.state, to: new.state) {
             Task { await backup.vaultDidLock() }
@@ -124,18 +131,12 @@ struct PassFortApp: App {
       TabView {
         SettingsView().environment(model).environment(quickAccess).tint(Palette.primary)
           .tabItem { Label("General", systemImage: "gearshape") }
-        SecuritySettingsView().environment(model)
-          .tint(Palette.primary)
-          .tabItem { Label("Security", systemImage: "lock.shield") }
-        VaultLocationSettingsView().environment(model).environment(location).environment(backup)
+        VaultSettingsView().environment(model).environment(workspace)
           .tint(Palette.primary)
           .tabItem { Label("Vault", systemImage: "lock.doc") }
-        BackupSettingsView().environment(model).environment(backup).environment(location)
+        BackupSyncSettingsView().environment(model).environment(backup).environment(location)
           .tint(Palette.primary)
-          .tabItem { Label("Backup", systemImage: "externaldrive") }
-        SyncSettingsView().environment(model)
-          .tint(Palette.primary)
-          .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
+          .tabItem { Label("Backup & Sync", systemImage: "externaldrive") }
       }
       .id(workspace.generation)
       .toastHost()

@@ -1,13 +1,10 @@
 import PassFortVault
 import SwiftUI
 
-/// Settings ▸ Sync ▸ Devices (`m5-sync.md` A.11): every device syncing this vault, as the server
-/// lists them, newest first, with this Mac marked, and Add a Device… in the header. Removing one
-/// stops it holding back the server's clean-up of deleted accounts.
+/// The devices syncing this vault, as the server lists them, newest first, with this Mac marked.
+/// Removing one stops it holding back the server's clean-up of deleted accounts.
 struct DevicesList: View {
   let sync: SyncController
-  /// Add a Device…: the caller shows the invite.
-  let addDevice: () -> Void
 
   @State private var loading = false
   @State private var error: String?
@@ -19,7 +16,7 @@ struct DevicesList: View {
         row(device)
       }
       if sync.devices.isEmpty, !loading, error == nil {
-        Text("No devices listed yet.").foregroundStyle(.secondary)
+        Text("None.").foregroundStyle(.secondary)
       }
       if let error {
         Label(error, systemImage: "exclamationmark.triangle")
@@ -35,11 +32,7 @@ struct DevicesList: View {
           Task { await refresh() }
         }
         .disabled(loading)
-        Button("Add a Device…", action: addDevice).controlSize(.small)
       }
-    } footer: {
-      SettingsFooter(
-        "Removing a device stops it holding back the server's clean-up of deleted accounts.")
     }
     .task { await refresh() }
     .confirmationDialog(
@@ -49,9 +42,7 @@ struct DevicesList: View {
     ) { device in
       Button("Remove Device", role: .destructive) { Task { await remove(device) } }
     } message: { _ in
-      Text(
-        "It keeps its own copy of the vault. If it syncs again, it downloads everything afresh "
-          + "and uploads whatever the server lacks, so an account deleted meanwhile may come back.")
+      Text("If it syncs again, accounts deleted since may come back.")
     }
   }
 
@@ -103,6 +94,20 @@ struct DevicesList: View {
     } catch {
       self.error = "Couldn't remove “\(device.name)”."
     }
+  }
+}
+
+/// Settings ▸ Backup & Sync ▸ Devices ▸ Show….
+struct DevicesSheet: View {
+  @Environment(\.dismiss) private var dismiss
+  let sync: SyncController
+
+  var body: some View {
+    VStack(alignment: .trailing, spacing: 0) {
+      Form { DevicesList(sync: sync) }.formStyle(.grouped)
+      Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).padding()
+    }
+    .frame(width: 440, height: 340)
   }
 }
 

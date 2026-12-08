@@ -27,9 +27,6 @@ enum AppError: Error, Equatable {
   /// Another vault picked to import from can't be used (`VaultImport.Failure`, or a recovery key
   /// for a vault without one). The value is the full sentence to show.
   case importRefused(String)
-  /// A vault picked to load can't be used (not a vault, or a copy of the open one). The value is
-  /// the full sentence to show.
-  case loadRefused(String)
   /// Something else is using the vault's files right now (a backup mid-run). The value is the full
   /// sentence to show.
   case notNow(String)
@@ -57,7 +54,7 @@ enum AppError: Error, Equatable {
       return "This vault was modified outside PassFort and isn't safe to open."
     case .rolledBack(let fileVersion, let lastSeen):
       return "This vault is v\(fileVersion); this Mac last saw v\(lastSeen). It looks rolled back."
-    case .locationNotAllowed(let reason), .importRefused(let reason), .loadRefused(let reason),
+    case .locationNotAllowed(let reason), .importRefused(let reason),
       .notNow(let reason), .sync(let reason):
       return reason
     case .notABackup:
@@ -65,7 +62,9 @@ enum AppError: Error, Equatable {
     case .backupNotConfigured:
       return "Choose a backup folder first."
     case .backupDestinationUnavailable(let folder):
-      return "The backup folder “\(folder)” isn't available. Is the NAS connected?"
+      return
+        "The backup folder “\(folder)” isn't available. Is the NAS connected? If it has moved, "
+        + "choose it again in Settings ▸ Backup & Sync."
     case .io(let detail):
       return "Something went wrong: \(detail)"
     }

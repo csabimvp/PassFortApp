@@ -1,60 +1,30 @@
 import SwiftUI
 
-/// Shown instead of the whole app when a chosen vault folder can't be reached at launch (an
-/// unplugged drive, a deleted folder). It must never fall through to "Create a vault": that would
-/// quietly start a second, empty vault in the default location.
+/// Shown instead of the whole app when a chosen vault folder can't be reached (an unplugged drive,
+/// a deleted folder). It must never fall through to "Create a vault": that would quietly start a
+/// second, empty vault.
 struct VaultLocationUnavailableView: View {
-  @Environment(AppModel.self) private var model
   @Environment(VaultLocationModel.self) private var location
   @Environment(Workspace.self) private var workspace
-  @Environment(BackupModel.self) private var backup: BackupModel?
-  @State private var confirmingDefault = false
 
   var body: some View {
     VStack(spacing: 14) {
       Image(systemName: "externaldrive.badge.exclamationmark")
         .font(.largeTitle).foregroundStyle(.secondary)
-      Text("Your vault isn't available").font(.title2).bold()
-      Text(location.unavailableReason ?? "PassFort can't reach the folder your vault is in.")
+      Text("Vault not available").font(.title2).bold()
+      Text(location.unavailableReason ?? "PassFort can't reach the vault's folder.")
         .multilineTextAlignment(.center)
       Text(location.displayPath)
         .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
         .textSelection(.enabled)
 
-      Button("Restart and Try Again") { AppRelauncher.relaunch() }
-        .keyboardShortcut(.defaultAction)
-
-      Divider().frame(maxWidth: 320)
-      Text("Moved the vault, or done with that drive?").font(.caption).foregroundStyle(.secondary)
       HStack {
-        Button("Locate Vault…") { workspace.chooseAndOpen() }
-        Button("Use Default Location") { confirmingDefault = true }
-      }
-      .disabled(location.isBusy)
-
-      switch location.step {
-      case .failed(let message):
-        Label(message, systemImage: "xmark.octagon").font(.callout).foregroundStyle(Palette.danger)
-      case .movedNeedsRelaunch:
-        VStack(spacing: 6) {
-          Label("Saved. Restart PassFort to use the new location.", systemImage: "checkmark.circle")
-            .foregroundStyle(Palette.success)
-          Button("Restart PassFort") { AppRelauncher.relaunch() }
-        }
-      case .idle, .working:
-        EmptyView()
+        Button("Try Again") { Task { await workspace.retry() } }
+          .keyboardShortcut(.defaultAction)
+        Button("Open Vault…") { workspace.chooseAndOpen() }
       }
     }
     .padding(40)
     .frame(maxWidth: 460)
-    .alert("Use the default location?", isPresented: $confirmingDefault) {
-      Button("Use Default") { Task { await location.useDefaultLocation(.app(model, backup)) } }
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text(
-        "After a restart PassFort will use its own storage. Your vault stays on the missing "
-          + "drive, untouched. If there is no vault in the default location you'll be asked to "
-          + "create a new one, or you can restore a backup.")
-    }
   }
 }

@@ -134,10 +134,10 @@ passfort-cli seam                                           # the Swift↔C++ ro
 
 # Vaults
 passfort-cli vault    [list]                                # the remembered vaults; * is the default
-passfort-cli vault add <name> <path> [--default]            # remember an existing vault
+passfort-cli vault add <name> <path> [--default] [--replace] # remember an existing vault
 passfort-cli vault use <name>                               # make it the default
 passfort-cli vault forget <name>                            # stop remembering it; the file stays
-passfort-cli init     <path> [--name N] [--recovery] [--force]  # create a vault
+passfort-cli init     <path> [--name N] [--recovery] [--force]  # create a vault (no extension: <path>.pfvault)
 passfort-cli unlock                                         # open + verify; report account counts
 passfort-cli verify   [--accept-restore]                    # manifest + anti-rollback check only
 passfort-cli passwd   [--no-recovery-key]                   # change the master password

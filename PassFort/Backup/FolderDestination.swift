@@ -54,14 +54,22 @@ nonisolated struct FolderDestination: BackupDestination {
 
   var isConfigured: Bool { bookmarks.load() != nil }
 
-  var folderURL: URL? { resolvedURL()?.url }
-
-  var displayName: String {
-    guard let url = resolvedURL()?.url else { return "Backup folder" }
-    return url.lastPathComponent
+  /// Where the folder was last known to be, read out of the bookmark itself. **No file system
+  /// access**: these two are read on the main actor, at launch and while Settings draws, and
+  /// resolving a bookmark to a NAS that has moved or gone blocks for as long as the network does.
+  var folderURL: URL? {
+    bookmarks.load()
+      .flatMap { URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: $0)?.path }
+      .map { URL(fileURLWithPath: $0, isDirectory: true) }
   }
 
+  var displayName: String { folderURL?.lastPathComponent ?? "Backup folder" }
+
   // MARK: - BackupDestination
+
+  @concurrent func reachableFolder() async -> URL? {
+    try? withFolder { $0 }
+  }
 
   @concurrent func store(_ file: URL) async throws -> String {
     try withFolder { folder in
@@ -109,9 +117,10 @@ nonisolated struct FolderDestination: BackupDestination {
   private func resolvedURL() -> (url: URL, stale: Bool)? {
     guard let data = bookmarks.load() else { return nil }
     var stale = false
+    // `.withoutUI`: an unreachable share is this app's message to give, not a system dialog.
     guard
       let url = try? URL(
-        resolvingBookmarkData: data, options: .withSecurityScope, relativeTo: nil,
+        resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI], relativeTo: nil,
         bookmarkDataIsStale: &stale)
     else { return nil }
     return (url, stale)
@@ -122,7 +131,7 @@ nonisolated struct FolderDestination: BackupDestination {
   private func withFolder<T>(_ body: (URL) throws -> T) throws -> T {
     guard bookmarks.load() != nil else { throw AppError.backupNotConfigured }
     guard let (url, stale) = resolvedURL() else {
-      throw AppError.backupDestinationUnavailable("the backup folder")
+      throw AppError.backupDestinationUnavailable(displayName)
     }
 
     // `false` is not fatal: it also means "no scope needed". Real permission problems surface as

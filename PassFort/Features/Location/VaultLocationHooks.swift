@@ -8,7 +8,7 @@ extension VaultLocationModel.Hooks {
   static func app(_ model: AppModel, _ backup: BackupModel?) -> Self {
     Self(
       begin: {
-        if backup?.isRunning == true { return "A backup is running. Try again in a moment." }
+        if backup?.isReadingVault == true { return "A backup is running. Try again in a moment." }
         backup?.setPaused(true)
         return nil
       },

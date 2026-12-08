@@ -53,7 +53,7 @@ enum VaultCLI {
     _ path: String, prompt message: String = "Vault password: "
   ) async throws -> VaultRepository {
     guard FileManager.default.fileExists(atPath: path) else {
-      throw CLIError("no vault at \(path) -- create one with `passfort-cli init \(path)`")
+      throw CLIError("no vault at \(VaultPackage.displayPath(path)) -- create one with `passfort-cli init \(VaultPackage.displayPath(path))`")
     }
     let password = try Password.prompt(message)
     do {
@@ -72,7 +72,7 @@ enum VaultCLI {
     } catch PassFortError.authFailed {
       throw CLIError("AuthFailed -- wrong password or corrupt vault")
     } catch VaultError.notFound {
-      throw CLIError("\(path) is not a PassFort vault (no header row)")
+      throw CLIError("\(VaultPackage.displayPath(path)) is not a PassFort vault (no header row)")
     } catch let failure as VaultManifest.Failure {
       throw CLIError(Self.describe(failure, path: path))
     }
@@ -91,7 +91,7 @@ enum VaultCLI {
         saw \(highWater). A restored backup and an attacker rolling the file back look the \
         same from inside the file. If you deliberately restored a backup, run:
 
-            passfort-cli verify --vault \(path) --accept-restore
+            passfort-cli verify --vault \(VaultPackage.displayPath(path)) --accept-restore
         """
     }
   }

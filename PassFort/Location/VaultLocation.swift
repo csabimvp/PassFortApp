@@ -77,11 +77,11 @@ nonisolated struct RecentVault: Codable, Equatable, Sendable {
   var databasePath: String
   var record: VaultLocationRecord?
 
-  /// Two entries with the same slot share a mark, so only one of them can be current.
+  /// Two entries with the same slot are the same vault's, so only one of them is kept.
   func sharesSlot(with other: RecentVault) -> Bool {
     if databasePath == other.databasePath { return true }
     switch (record, other.record) {
-    case (nil, nil): return true
+    case (nil, nil): return vaultID == other.vaultID  // renamed, or made into a package
     case (let a?, let b?): return a.mark == b.mark
     default: return false
     }
@@ -102,12 +102,16 @@ nonisolated protocol VaultLocationStore: Sendable {
   func save(knownVault: KnownVault?)
   func loadRecents() -> [RecentVault]
   func save(recents: [RecentVault])
+  /// The name of the package in the app's own storage; `nil` until there is one.
+  func loadStandardName() -> String?
+  func save(standardName: String?)
 }
 
 nonisolated struct UserDefaultsVaultLocationStore: VaultLocationStore {
   static let key = "vault.location"
   static let knownKey = "vault.known"
   static let recentsKey = "vault.recents"
+  static let standardNameKey = "vault.standardName"
   /// `UserDefaults` is documented as thread-safe; it just isn't annotated `Sendable`.
   nonisolated(unsafe) private let defaults: UserDefaults
 
@@ -141,6 +145,10 @@ nonisolated struct UserDefaultsVaultLocationStore: VaultLocationStore {
     defaults.data(forKey: Self.recentsKey)
       .flatMap { try? JSONDecoder().decode([RecentVault].self, from: $0) } ?? []
   }
+
+  func loadStandardName() -> String? { defaults.string(forKey: Self.standardNameKey) }
+
+  func save(standardName: String?) { defaults.set(standardName, forKey: Self.standardNameKey) }
 
   func save(recents: [RecentVault]) {
     if let data = try? JSONEncoder().encode(recents) { defaults.set(data, forKey: Self.recentsKey) }
@@ -196,10 +204,27 @@ nonisolated enum VaultLocation {
       .appending(path: "marks/\(name).hw")
   }
 
-  /// What to call a vault until it has a name of its own: the folder it is in, or its file name
-  /// when that says more than `vault`.
+  /// Where the vault in the app's own storage is. `bare` is `PassFort/vault.sqlite`, where earlier
+  /// versions kept it; `name` the package it has been in since. A named package that is missing is
+  /// still the answer, so it is reported as gone rather than as a first run.
+  static func standardDatabasePath(bare: String, name: String?) -> String {
+    let folder = URL(fileURLWithPath: bare).deletingLastPathComponent()
+    if let name {
+      return VaultPackage.databasePath(
+        in: folder.appending(path: "\(name).\(VaultPackage.fileExtension)"))
+    }
+    if FileManager.default.fileExists(atPath: bare) { return bare }
+    // The preference that named it is lost: the only package there is the vault.
+    let packages = VaultPackage.packages(in: folder)
+    guard packages.count == 1 else { return bare }
+    return VaultPackage.databasePath(in: folder.appending(path: packages[0]))
+  }
+
+  /// A vault's name: its package's. A bare file, from before packages, is called after the folder
+  /// it is in, or its file name when that says more than `vault`.
   static func displayName(databasePath: String, defaultDatabasePath: String) -> String {
-    if databasePath == defaultDatabasePath { return "Default Vault" }
+    if let name = VaultPackage.name(ofDatabase: databasePath) { return name }
+    if databasePath == defaultDatabasePath { return "My Vault" }
     var url = URL(fileURLWithPath: databasePath).deletingPathExtension()
     guard url.lastPathComponent == "vault" else { return url.lastPathComponent }
     url.deleteLastPathComponent()
@@ -215,6 +240,22 @@ nonisolated enum VaultLocation {
     let (resolution, current) = resolve(record)
     if current != record { store.save(current) }
     return resolution
+  }
+
+  /// `file`, or where its package went if it was renamed inside the folder: the only package
+  /// beside where it was.
+  private static func following(_ file: String?, in folder: URL) -> String? {
+    guard let file, VaultPackage.name(ofDatabase: databasePath(inChosenFolder: folder, file: file)) != nil,
+      !FileManager.default.fileExists(atPath: databasePath(inChosenFolder: folder, file: file))
+    else { return file }
+    var parts = file.split(separator: "/").map(String.init)
+    // A bookmark on the package itself follows a rename without help.
+    guard parts.count > 1 else { return file }
+    parts.removeLast(2)
+    let parent = parts.reduce(folder) { $0.appending(path: $1) }
+    let packages = VaultPackage.packages(in: parent)
+    guard packages.count == 1 else { return file }
+    return (parts + [packages[0], VaultPackage.databaseName]).joined(separator: "/")
   }
 
   /// Find the folder `record` points at. This resolves the bookmark and **opens its security scope
@@ -253,7 +294,8 @@ nonisolated enum VaultLocation {
         bookmark: fresh, path: folder.path(percentEncoded: false), file: record.file,
         mark: record.mark)
     }
-    let path = databasePath(inChosenFolder: folder, file: record.file)
+    current.file = following(record.file, in: folder)
+    let path = databasePath(inChosenFolder: folder, file: current.file)
     return (.custom(Custom(folder: folder, databasePath: path, mark: record.mark)), current)
   }
 }

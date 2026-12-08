@@ -67,18 +67,11 @@ extension VaultDatabase {
     // `createDirectory` rejects). Only create-and-lock-down a parent we were
     // actually given; never chmod an existing directory like the CWD or $HOME.
     let parent = (path as NSString).deletingLastPathComponent
-    let dir = parent.isEmpty ? FileManager.default.currentDirectoryPath : parent
-    if !parent.isEmpty, !FileManager.default.fileExists(atPath: parent) {
-      try FileManager.default.createDirectory(
-        atPath: parent, withIntermediateDirectories: true,
-        attributes: [.posixPermissions: 0o700])
-    }
-
-    // Keep the vault out of Spotlight (§8.2).
-    let marker = (dir as NSString).appendingPathComponent(".metadata_never_index")
-    if !FileManager.default.fileExists(atPath: marker) {
-      FileManager.default.createFile(atPath: marker, contents: nil)
-    }
+    guard !parent.isEmpty, !FileManager.default.fileExists(atPath: parent) else { return }
+    try FileManager.default.createDirectory(
+      atPath: parent, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    if let package = VaultPackage.package(ofDatabase: path) { VaultPackage.markAsPackage(package) }
   }
 
   /// Does an initialised vault (a §5.3 header row) already exist at `path`? Runs

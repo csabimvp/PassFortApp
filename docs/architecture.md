@@ -1,7 +1,7 @@
 # PassFort — Architecture
 
 **Status:** Living specification. M0–M3, M5 (sync) and M6 (the CLI on Linux and WSL2) are built, M4 was scaled back; `docs/runbooks/README.md` tracks each milestone.
-**Revision:** 24 (2026-10-30). What changed in each revision: [Appendix A](#appendix-a--revision-history).
+**Revision:** 25 (2026-12-08). What changed in each revision: [Appendix A](#appendix-a--revision-history).
 
 ---
 
@@ -791,7 +791,8 @@ Swift never inspects `sealed`. It is opaque bytes that go to and from `pf_seal` 
 - **Every write is one transaction that updates the row *and* the manifest MAC.** They must never diverge — this is the main correctness risk the design introduces, and it needs a test that kills the process mid-write.
 - Deletes are tombstones (needed for sync); `compact` purges them once all devices have acknowledged.
 - Migrations are forward-only, numbered, and each is tested against a checked-in fixture vault. Any change to the *format* (§5.3, §5.4) gets an ADR; changes to the *schema* just get a migration.
-- File permissions `0600`, in `~/Library/Application Support/PassFort/`, excluded from Spotlight.
+- A vault is a package, `<Name>.pfvault`, holding `vault.sqlite` (`0600`) and its sidecars; the package's name is the vault's name. It lives in `~/Library/Application Support/PassFort/` or in a folder the user chose, and the app opens it where it is, switching between vaults without restarting. A new or joined vault is a separate package; what a restore or a move replaces is kept beside it as `<Name> (before … <time>).pfvault`. Backups are named `passfort-<Name>-<vault-uuid>-<UTC time>.sqlite`.
+- A bare `vault.sqlite` from an earlier version stays valid for the CLI. The app converts it at its first unlock: copy, unlock the copy, switch, then move the old files to the Trash.
 
 ### 8.3 Search, and what it costs
 
@@ -1165,6 +1166,7 @@ Standing rule, unchanged since rev 1: never commit `local.settings.json` (now in
 
 Newest first. Revisions 1–3 predate the log.
 
+- **rev 25** (2026-12-08) — **Named vaults; no format, schema, seam or API change.** §8.2: a vault is a `<Name>.pfvault` package opened in place, older bare files are converted at first unlock, backup names carry the vault's name (five are kept by default), and the Spotlight marker file is gone. Settings is General, Vault and Backup & Sync; a move no longer restarts the app. Replaces M3's single vault that others were copied into.
 - **rev 24** (2026-10-30) — **M6 built; no format, seam or API change.** The doc sweep after `m6-portable-cli.md` Phases 2–7: §11.2 lists what the port replaced and how, §11.3 how the CLI is built, §11.5 the tests; the WSL2 clipboard joins §3.2 A5 and §3.4; §14.21 keeps (c) and (d) open; §15 drops M6 apart from its one by-hand check on Windows.
 - **rev 23** (2026-10-29) — **Sync on Linux, and the `linux` CI job; no format, seam or API change.** `HTTPSyncAPI` sends through a transport protocol: `URLSession` with `PinnedTransport` on Apple platforms, libcurl over the C target `CLinuxTLS` on Linux, with the same pins, TLS 1.3 floor, timeout and refused redirects (ADR-0011). `CLinuxTLS` refuses a pinned non-https request before sending and fails closed if libcurl isn't on OpenSSL. §13.2 gains the `linux` job (`m6-portable-cli.md` Phases 4–5).
 - **rev 22** (2026-10-29) — **One Botan amalgamation per target (ADR-0001 amendment); no format, seam or API change.** `vendor/botan/` holds `macos-arm64/` and `linux-x86_64/`, and `botan_all.{h,cpp}` include the right one by `#if`. The macOS amalgamation is byte-identical to the one it replaces. §4's tree and §11.2's Botan row follow (`m6-portable-cli.md` Phase 2).

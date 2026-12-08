@@ -10,12 +10,16 @@ nonisolated protocol BackupDestination: Sendable {
   /// Whether a place to put backups has been chosen. Says nothing about whether it is reachable.
   var isConfigured: Bool { get }
 
-  /// A short name for the status line, e.g. "PassFort" for `/Volumes/nas/Zeus/PassFort`.
+  /// A short name for the status line, e.g. "PassFort" for `/Volumes/nas/Zeus/PassFort`. Like
+  /// `folderURL`, answered from memory: it is read on the main actor.
   var displayName: String { get }
 
   /// Where a person would look for the files, for opening a file picker there. A hint only: it
   /// grants no access. `nil` when the destination isn't a folder.
   var folderURL: URL? { get }
+
+  /// `folderURL` once it has been reached, for showing in Finder; `nil` if it can't be.
+  @concurrent func reachableFolder() async -> URL?
 
   /// Copy the local backup `file` into the destination under its own file name, atomically (a
   /// half-copied file is never visible under the final name), and confirm it landed intact.

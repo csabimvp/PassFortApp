@@ -117,9 +117,10 @@ struct Init: AsyncParsableCommand {
   func run() async throws {
     var config = try CLIConfig.load()
     if let name { try config.checkAvailable(name) }
+    let vault = VaultPackage.newDatabasePath(self.vault)
     if force { Files.removeVault(at: vault) }
     guard !FileManager.default.fileExists(atPath: vault) else {
-      throw CLIError("\(vault) already exists (pass --force to replace it)")
+      throw CLIError("\(VaultPackage.displayPath(vault)) already exists (pass --force to replace it)")
     }
     let password = try Password.promptConfirmed()
 
@@ -135,7 +136,7 @@ struct Init: AsyncParsableCommand {
         databasePath: vault, password: password, params: params, deviceID: try CLIDevice.id())
     }
     let extra = recovery ? ", + recovery key" : ""
-    print("created \(vault) (\(params.memoryKiB / 1024) MiB Argon2id\(extra))")
+    print("created \(VaultPackage.displayPath(vault)) (\(params.memoryKiB / 1024) MiB Argon2id\(extra))")
     let before = config
     let registered = config.registerNew(at: vault, as: name)
     if config != before { try config.save() }
@@ -637,7 +638,7 @@ struct ImportVault: AsyncParsableCommand {
     } catch VaultImport.Failure.notAVault {
       throw CLIError("\(source) is not a PassFort vault (no header row)")
     } catch VaultImport.Failure.sameVault {
-      throw CLIError("\(source) is \(vault) itself, or a copy of it -- nothing to import")
+      throw CLIError("\(source) is \(VaultPackage.displayPath(vault)) itself, or a copy of it -- nothing to import")
     } catch VaultImport.Failure.unsupportedSchema {
       throw CLIError(
         """
@@ -717,7 +718,7 @@ struct Backup: AsyncParsableCommand {
     abstract: "Write a consistent single-file snapshot of the vault into a folder (no password).",
     discussion: """
       The snapshot is taken through SQLite's backup API, so records still in the write-ahead \
-      log are included. The file is named passfort-vault-<vault-uuid>-<UTC time>.sqlite and is \
+      log are included. The file is named passfort-<name>-<vault-uuid>-<UTC time>.sqlite and is \
       as sensitive as the vault itself: sealed records plus the plaintext header.
       """)
 
@@ -729,13 +730,14 @@ struct Backup: AsyncParsableCommand {
   func run() async throws {
     let vault = try vaultOption.path()
     guard let live = VaultBackup.inspect(URL(fileURLWithPath: vault)) else {
-      throw CLIError("\(vault) is not a PassFort vault")
+      throw CLIError("\(VaultPackage.displayPath(vault)) is not a PassFort vault")
     }
     let directory = URL(fileURLWithPath: folder, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
     let destination = directory.appending(
-      path: VaultBackup.fileName(vaultID: live.vaultID, at: .now))
+      path: VaultBackup.fileName(
+        vaultID: live.vaultID, at: .now, name: VaultPackage.name(ofDatabase: vault)))
     do {
       let info = try VaultBackup.create(databasePath: vault, to: destination)
       print("backup written: \(destination.path(percentEncoded: false))")
@@ -760,7 +762,7 @@ struct Restore: AsyncParsableCommand {
     abstract: "Replace the vault with a backup. The current vault is moved aside, not deleted.",
     discussion: """
       Close every app using the vault first. The previous files are kept next to it as \
-      vault.sqlite.pre-restore-<time>. The anti-rollback mark is left alone, so the next unlock \
+      <Name> (before restore <time>).pfvault (a bare vault file: .pre-restore-<time>). The mark is left alone, so the next unlock \
       reports a rollback; confirm it was deliberate with `verify --accept-restore`.
       """)
 
@@ -782,7 +784,7 @@ struct Restore: AsyncParsableCommand {
       FileHandle.standardError.write(
         Data(
           """
-          Restore vault_version \(incoming.vaultVersion) over \(replacing) at \(vault).
+          Restore vault_version \(incoming.vaultVersion) over \(replacing) at \(VaultPackage.displayPath(vault)).
           Changes made after the backup will be lost from the active vault.
           Type "yes" to continue:
           """.utf8))
@@ -795,11 +797,11 @@ struct Restore: AsyncParsableCommand {
       let aside = try VaultBackup.restore(
         from: URL(fileURLWithPath: backup), toDatabasePath: vault,
         allowDifferentVault: allowDifferentVault)
-      if let aside { print("previous vault kept at: \(aside.path(percentEncoded: false))") }
-      print("restored. Next: passfort-cli verify --vault \(vault) --accept-restore")
+      if let aside { print("previous vault kept at: \(VaultPackage.displayPath(aside.path(percentEncoded: false)))") }
+      print("restored. Next: passfort-cli verify --vault \(VaultPackage.displayPath(vault)) --accept-restore")
     } catch VaultBackup.Failure.differentVault {
       throw CLIError(
-        "the backup belongs to a different vault than \(vault) -- pass --allow-different-vault if that is intended"
+        "the backup belongs to a different vault than \(VaultPackage.displayPath(vault)) -- pass --allow-different-vault if that is intended"
       )
     }
   }
@@ -818,7 +820,7 @@ struct Recover: AsyncParsableCommand {
   func run() async throws {
     let vault = try vaultOption.path()
     guard FileManager.default.fileExists(atPath: vault) else {
-      throw CLIError("no vault at \(vault)")
+      throw CLIError("no vault at \(VaultPackage.displayPath(vault))")
     }
     let recoveryKey: RecoveryKey
     do {
@@ -841,7 +843,7 @@ struct Recover: AsyncParsableCommand {
 
     // The recovery slot is consumed by `recover`; issue a fresh one.
     let fresh = try await repo.rotateRecoveryKey()
-    print("recovered \(vault) -- master password reset.")
+    print("recovered \(VaultPackage.displayPath(vault)) -- master password reset.")
     RecoveryBanner.show(fresh)
   }
 }
@@ -859,7 +861,7 @@ struct RecoveryKeyCommand: AsyncParsableCommand {
     let vault = try vaultOption.path()
     let repo = try await VaultCLI.open(vault)
     let fresh = try await repo.rotateRecoveryKey()
-    print("new recovery key issued for \(vault).")
+    print("new recovery key issued for \(VaultPackage.displayPath(vault)).")
     if try await repo.syncState() != nil {
       print("the next `sync now` sends the new header; other devices take it at their next unlock.")
     }
@@ -880,7 +882,7 @@ struct Passwd: AsyncParsableCommand {
   func run() async throws {
     let vault = try vaultOption.path()
     guard FileManager.default.fileExists(atPath: vault) else {
-      throw CLIError("no vault at \(vault)")
+      throw CLIError("no vault at \(VaultPackage.displayPath(vault))")
     }
     // Unlocked here rather than through `VaultCLI.open`: the same bytes are needed
     // again as `current` for the change itself.
@@ -895,7 +897,7 @@ struct Passwd: AsyncParsableCommand {
     let new = try Password.promptConfirmed()
     let fresh = try await repo.changePassword(
       current: current, new: new, issueRecoveryKey: !noRecoveryKey)
-    print("master password changed for \(vault).")
+    print("master password changed for \(VaultPackage.displayPath(vault)).")
     print("backups made before now still open with the old password.")
     if let fresh { RecoveryBanner.show(fresh) }
   }

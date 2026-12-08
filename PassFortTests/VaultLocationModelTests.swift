@@ -15,6 +15,9 @@ struct VaultLocationModelTests {
   private let password = Data("correct horse".utf8)
 
   private final class MemoryStore: VaultLocationStore, @unchecked Sendable {
+    var standardName: String?
+    func loadStandardName() -> String? { standardName }
+    func save(standardName: String?) { self.standardName = standardName }
     private let lock = NSLock()
     private var record: VaultLocationRecord?
     func load() -> VaultLocationRecord? { lock.withLock { record } }
@@ -131,15 +134,11 @@ struct VaultLocationModelTests {
     try await makeVault(at: f.defaultPath, accounts: 2)
     let model = f.model()
 
-    await model.move(to: f.chosen, f.recorder.hooks)
+    let moved = try #require(await model.move(to: f.chosen, f.recorder.hooks))
 
-    guard case .movedNeedsRelaunch(let moved) = model.step else {
-      Issue.record("expected .movedNeedsRelaunch, got \(model.step)")
-      return
-    }
-    #expect(model.needsRelaunch)
+    #expect(model.step == .idle)
     #expect(moved.destination.hasSuffix("chosen/PassFort/vault.sqlite"))
-    #expect(f.recorder.events == ["begin", "release"])  // no abandon: backups stay paused
+    #expect(f.recorder.events == ["begin", "release"])  // no abandon: the caller resumes backups
 
     // The pointer switched...
     let record = try #require(f.store.load())
@@ -153,20 +152,6 @@ struct VaultLocationModelTests {
     #expect(!exists(f.defaultPath))
     let kept = try #require(moved.oldKeptAs)
     #expect(exists((f.defaultPath as NSString).deletingLastPathComponent + "/" + kept))
-  }
-
-  @Test func aSecondMoveIsIgnoredOnceOneIsPendingRelaunch() async throws {
-    let f = try makeFixture()
-    defer { f.remove() }
-    try await makeVault(at: f.defaultPath, accounts: 1)
-    let model = f.model()
-    await model.move(to: f.chosen, f.recorder.hooks)
-    let events = f.recorder.events
-
-    await model.move(to: f.root, f.recorder.hooks)
-
-    #expect(f.recorder.events == events)
-    #expect(model.needsRelaunch)
   }
 
   // MARK: - Refusals
@@ -220,34 +205,6 @@ struct VaultLocationModelTests {
     #expect(try await count(at: f.chosenPath, mark: f.customMark) == 4)
   }
 
-  // MARK: - Back to the default
-
-  @Test func movingBackRestoresTheSidecarMarkAndClearsThePointer() async throws {
-    let f = try makeFixture()
-    defer { f.remove() }
-    try await makeVault(at: f.chosenPath, mark: f.customMark, accounts: 3)
-    f.store.save(VaultLocationRecord(bookmark: Data(), path: f.chosen.path(percentEncoded: false)))
-    let model = f.model(.custom(.init(folder: f.chosen, databasePath: f.chosenPath)))
-
-    await model.useDefaultLocation(f.recorder.hooks)
-
-    #expect(model.needsRelaunch)
-    #expect(f.store.load() == nil)
-    #expect(try await count(at: f.defaultPath) == 3)  // opens with the default `<db>.hw` mark
-    #expect(!exists(f.chosenPath))
-  }
-
-  @Test func theDefaultLocationHasNothingToMoveBackTo() async throws {
-    let f = try makeFixture()
-    defer { f.remove() }
-    let model = f.model(.standard)
-
-    await model.useDefaultLocation(f.recorder.hooks)
-
-    #expect(model.step == .idle)
-    #expect(f.recorder.events.isEmpty)
-  }
-
   // MARK: - An unreachable current location
 
   @Test func fromAnUnavailableLocationAMoveIsPointerOnly() async throws {
@@ -257,12 +214,8 @@ struct VaultLocationModelTests {
     try await makeVault(at: f.chosenPath, mark: f.customMark, accounts: 2)
     let model = f.model(.unavailable(path: "/Volumes/Gone/PassFort/vault.sqlite", reason: "gone"))
 
-    await model.move(to: f.chosen, f.recorder.hooks)
+    let moved = try #require(await model.move(to: f.chosen, f.recorder.hooks))
 
-    guard case .movedNeedsRelaunch(let moved) = model.step else {
-      Issue.record("expected .movedNeedsRelaunch, got \(model.step)")
-      return
-    }
     #expect(moved.oldKeptAs == nil)  // nothing was retired: there was nothing to read
     #expect(f.store.load() != nil)
     #expect(try await count(at: f.chosenPath, mark: f.customMark) == 2)  // untouched

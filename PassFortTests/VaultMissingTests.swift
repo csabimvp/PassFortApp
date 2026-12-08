@@ -14,6 +14,9 @@ struct VaultMissingTests {
   private let password = Data("correct horse".utf8)
 
   private final class MemoryStore: VaultLocationStore, @unchecked Sendable {
+    var standardName: String?
+    func loadStandardName() -> String? { standardName }
+    func save(standardName: String?) { self.standardName = standardName }
     private let lock = NSLock()
     private var record: VaultLocationRecord?
     private var known: KnownVault?

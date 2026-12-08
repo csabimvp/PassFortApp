@@ -31,11 +31,20 @@ struct BackupModelTests {
     var pruneKeeps: [Int] { lock.withLock { _pruneKeeps } }
     var listed: [UUID] { lock.withLock { _listed } }
 
+    /// While set, `store` waits on it: a share that has stopped answering.
+    var stall: AsyncStream<Void>? {
+      get { lock.withLock { _stall } }
+      set { lock.withLock { _stall = newValue } }
+    }
+    private var _stall: AsyncStream<Void>?
+
     var isConfigured: Bool { configured }
+    @concurrent func reachableFolder() async -> URL? { nil }
     var displayName: String { "Fake NAS" }
     var folderURL: URL? { nil }
 
     @concurrent func store(_ file: URL) async throws -> String {
+      if let stall { for await _ in stall { break } }
       if let failure { throw failure }
       guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else {
         throw AppError.io("the local backup file was missing")
@@ -126,6 +135,45 @@ struct BackupModelTests {
     }
     #expect(version > 0)
     #expect(f.destination.pruneKeeps == [BackupModel.defaultKeep])
+  }
+
+  /// Regression: switching vaults waited for the whole backup, so a dead share held it up.
+  @Test(.timeLimit(.minutes(1)))
+  func leavingTheVaultDoesNotWaitForTheFolder() async throws {
+    let f = try await makeFixture()
+    defer { f.cleanUp() }
+    let (stall, share) = AsyncStream.makeStream(of: Void.self)
+    f.destination.stall = stall
+
+    await f.model.backUpBeforeLeaving()
+
+    #expect(f.model.isRunning && !f.model.isReadingVault)
+    #expect(f.destination.stored.isEmpty)
+    try FileManager.default.moveItem(atPath: f.path, toPath: f.path + ".moved")  // free to move
+
+    share.yield()  // the share answers after all
+    while f.model.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(f.destination.stored.count == 1)
+    #expect(f.model.failureMessage == nil)
+  }
+
+  /// Regression: after opening another vault, the last backup shown was still the first one's.
+  @Test func eachVaultShowsItsOwnLastBackup() async throws {
+    let f = try await makeFixture()
+    defer { f.cleanUp() }
+    await f.model.backUpNow()
+    let other = f.dir.appending(path: "other.sqlite").path(percentEncoded: false)
+    _ = try await Vault.create(
+      databasePath: other, password: Data("pw".utf8), params: fastParams, deviceID: UUID())
+
+    f.model.use(databasePath: other)
+    #expect(f.model.status == .idle)
+
+    f.model.use(databasePath: f.path)
+    guard case .succeeded = f.model.status else {
+      Issue.record("expected .succeeded, got \(f.model.status)")
+      return
+    }
   }
 
   @Test func backupCountListsTheLastVaultsBackups() async throws {
@@ -251,14 +299,14 @@ struct BackupModelTests {
     #expect(!BackupModel.isLock(from: .needsVault, to: .locked()))
   }
 
-  @Test func latestOnlyIsTheDefaultAndPrunesToOne() async throws {
+  @Test func fiveBackupsAreKeptByDefault() async throws {
     let f = try await makeFixture()
     defer { f.cleanUp() }
-    #expect(f.model.keep == 1)
+    #expect(f.model.keep == 5)
 
     await f.model.backUpNow()
 
-    #expect(f.destination.pruneKeeps == [1])
+    #expect(f.destination.pruneKeeps == [5])
   }
 
   // MARK: - No folder / failures

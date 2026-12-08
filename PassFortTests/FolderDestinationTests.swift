@@ -130,6 +130,18 @@ struct FolderDestinationTests {
     #expect(!FileManager.default.fileExists(atPath: f.folder.path(percentEncoded: false)))
   }
 
+  /// Regression: naming the folder resolved the bookmark on the main thread, which froze the app
+  /// at launch when the NAS had moved.
+  @Test func theFolderIsNamedWithoutGoingToIt() async throws {
+    let f = try makeFixture()
+    defer { f.remove() }
+    try FileManager.default.removeItem(at: f.folder)
+
+    #expect(f.destination.displayName == f.folder.lastPathComponent)
+    #expect(f.destination.folderURL?.lastPathComponent == f.folder.lastPathComponent)
+    #expect(await f.destination.reachableFolder() == nil)
+  }
+
   @Test func theBookmarkFollowsAMovedFolderAndIsRefreshed() async throws {
     let f = try makeFixture()
     defer { f.remove() }

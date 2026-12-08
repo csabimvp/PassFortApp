@@ -36,7 +36,7 @@ struct ChangePasswordView: View {
 
   private var form: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Change master password").font(.title3).bold()
+      Text("Change Master Password").font(.title3).bold()
 
       SecureField("Current password", text: $current)
       SecureField("New password", text: $new)
@@ -45,11 +45,8 @@ struct ChangePasswordView: View {
         Text("Passwords don't match.").font(.caption).foregroundStyle(Palette.danger)
       }
 
-      Toggle("Issue a new recovery key", isOn: $issueRecoveryKey)
-      Text(
-        "Your current recovery key stops working either way. Backups made before now still "
-          + "open with the old password."
-      )
+      Toggle("New recovery key", isOn: $issueRecoveryKey)
+      Text("The current recovery key stops working. Old backups keep the old password.")
       .font(.caption).foregroundStyle(.secondary)
       .fixedSize(horizontal: false, vertical: true)
 

@@ -7,6 +7,9 @@ import Testing
 struct VaultLocationTests {
 
   private final class MemoryStore: VaultLocationStore, @unchecked Sendable {
+    var standardName: String?
+    func loadStandardName() -> String? { standardName }
+    func save(standardName: String?) { self.standardName = standardName }
     private let lock = NSLock()
     private var record: VaultLocationRecord?
     private(set) var saves = 0

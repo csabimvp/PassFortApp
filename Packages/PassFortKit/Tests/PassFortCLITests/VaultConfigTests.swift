@@ -66,6 +66,17 @@ import Testing
     #expect(message.contains("default"))
   }
 
+  @Test func aDirectoryPathHasNoTrailingSlash() {
+    let directory = FileManager.default.temporaryDirectory.path(percentEncoded: false)
+    #expect(!CLIConfig.absolute(directory).hasSuffix("/"))
+  }
+
+  @Test func aPackageIsRememberedByItsOwnName() {
+    var empty = CLIConfig()
+    _ = empty.registerNew(at: "/vaults/Work.pfvault/vault.sqlite", as: nil)
+    #expect(empty == CLIConfig(vaults: ["Work": "/vaults/Work.pfvault"], defaultVault: "Work"))
+  }
+
   @Test func laterVaultsNeedANameAndNeverTakeOverTheDefault() {
     var copy = config
     _ = copy.registerNew(at: "/vaults/other.sqlite", as: nil)

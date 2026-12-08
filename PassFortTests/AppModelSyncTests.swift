@@ -30,7 +30,8 @@ struct AppModelSyncTests {
     let server = self.server
     return AppModel(
       databasePath: path(name), syncAPI: { _ in server },
-      device: DeviceIdentity(id: UUID(), name: name))
+      device: DeviceIdentity(id: UUID(), name: name),
+      trash: { try FileManager.default.removeItem(at: $0) })
   }
 
   /// Mac A: a new vault, unlocked, sync on, everything uploaded.
@@ -48,6 +49,28 @@ struct AppModelSyncTests {
   }
 
   // MARK: - Enable and join
+
+  @Test func syncCarriesOnWhenTheVaultBecomesAPackage() async throws {
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let (a, vaultID) = try await enabledA()
+    let b = model("B")
+    _ = await b.joinVault(endpoint: Self.endpoint, vaultID: vaultID, password: password)
+    #expect(await a.createAccount(AccountPayload(title: "before")) == nil)
+    await a.sync?.syncNow()
+    a.lock()
+
+    let package = dir.appending(path: "A.pfvault")
+    a.planPackage = { _ in PackagePlan(package: package, highWaterURL: nil, commit: {}) }
+    await a.unlock(password: password)
+
+    #expect(!FileManager.default.fileExists(atPath: path("A")))
+    #expect(a.sync?.state?.vaultID == vaultID)
+    #expect(await a.createAccount(AccountPayload(title: "after")) == nil)
+    await a.sync?.syncNow()
+    await b.sync?.syncNow()
+    #expect(b.summaries.map(\.title).sorted() == ["after", "before"])
+    #expect(await server.recordCount(vaultID) == 2)
+  }
 
   @Test func joinBootstrapsAndPulls() async throws {
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -338,49 +361,5 @@ struct AppModelSyncTests {
       await a.unlock(password: password)
       #expect(a.state == .unlocked)
     }
-  }
-
-  // MARK: - More than one vault
-
-  @Test func joiningInPlaceSetsTheOpenVaultAsideAndKeepsItsSync() async throws {
-    defer { try? FileManager.default.removeItem(at: dir) }
-    let (a, firstVault) = try await enabledA()
-    _ = await a.createAccount(AccountPayload(title: "In the first vault"))
-    await a.sync?.syncNow()
-
-    // A second vault, put on the same server by another Mac.
-    _ = try await Vault.create(
-      databasePath: path("C"), password: password, params: fastParams, deviceID: UUID())
-    let c = model("C")
-    await c.unlock(password: password)
-    let secondVault = try #require(
-      try await c.sync?.enable(
-        endpoint: Self.endpoint, enrollSecret: MemorySyncServer.enrollSecret))
-    _ = await c.createAccount(AccountPayload(title: "In the second vault"))
-    await c.sync?.syncNow()
-    #expect(Set(await server.vaultIDs) == [firstVault, secondVault])
-
-    let result = await a.joinVaultInPlace(
-      endpoint: Self.endpoint, vaultID: secondVault, password: password)
-    let keptAt = try result.get()
-    await a.sync?.syncNow()
-    #expect(a.summaries.map(\.title) == ["In the second vault"])
-    #expect(a.sync?.state?.vaultID == secondVault)
-
-    // The set-aside file still carries the first vault's sync settings.
-    let kept = try await Vault.unlock(databasePath: keptAt, password: password, deviceID: UUID())
-    #expect(try await kept.syncState()?.vaultID == firstVault)
-  }
-
-  @Test func aFailedJoinInPlacePutsTheOpenVaultBack() async throws {
-    defer { try? FileManager.default.removeItem(at: dir) }
-    let (a, vaultID) = try await enabledA()
-    _ = await a.createAccount(AccountPayload(title: "Mine"))
-
-    let result = await a.joinVaultInPlace(
-      endpoint: Self.endpoint, vaultID: vaultID, password: Data("wrong".utf8))
-    #expect(throws: AppError.wrongPassword) { try result.get() }
-    await a.unlock(password: password)
-    #expect(a.summaries.map(\.title) == ["Mine"])
   }
 }
